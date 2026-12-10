@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+/* Failing-if-broken seam tests for the OpenAI / OpenLLM site. No deps.
+ * Run: node tests/seams.test.js   (exit 1 on any failure) */
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const assert = require("assert");
+
+const SITE = path.join(__dirname, "..", "site");
+const ORIGIN = "https://openai.dawnstudio.app";
+const PAGES = { "/": "index.html", "/hook/": "hook/index.html" };
+let failed = 0;
+function test(name, fn) {
+  try { fn(); console.log("ok   " + name); }
+  catch (e) { failed++; console.log("FAIL " + name + "\n     " + e.message); }
+}
+const read = (p) => fs.readFileSync(path.join(SITE, p), "utf8");
+const meta = (html, attr, key) => {
+  const m = html.match(new RegExp("<meta " + attr + "=\"" + key.replace(/[:.]/g, "\\$&") + "\" content=\"([^\"]*)\"", "i"));
+  return m && m[1];
+};
+
+const engine = require(path.join(SITE, "lesson.js"));
+const hook = require(path.join(SITE, "hook", "lesson-data.js"));
+
+/* --- seam: review ladder (one-engine spec: +1/+3/+7/+21) --- */
+test("ladder is +1/+3/+7/+21 days", () => assert.deepStrictEqual(engine.LADDER_DAYS, [1, 3, 7, 21]));
+test("nextReview walks the ladder and ends", () => {
+  assert.strictEqual(engine.nextReview("2026-11-30", 0), "2026-12-01");
+  assert.strictEqual(engine.nextReview("2026-11-30", 1), "2026-12-03");
+  assert.strictEqual(engine.nextReview("2026-11-30", 3), "2026-12-21");
+  assert.strictEqual(engine.nextReview("2026-11-30", 4), null);
+  assert.strictEqual(engine.nextReview("garbage", 0), null);
+});
+test("afterPass: first pass schedules +1d; early practice does not climb; due pass climbs", () => {
+  let st = engine.afterPass(null, "2026-11-30");
+  assert.deepStrictEqual(st, { step: 0, passed: "2026-11-30", due: "2026-12-01" });
+  assert.strictEqual(engine.afterPass(st, "2026-11-30"), st);
+  st = engine.afterPass(st, "2026-12-01");
+  assert.deepStrictEqual(st, { step: 1, passed: "2026-12-01", due: "2026-12-04" });
+  st = engine.afterPass(engine.afterPass(st, "2026-12-04"), "2026-12-11");
+  assert.strictEqual(st.step, 3);
+  assert.strictEqual(st.due, "2027-01-01");
+  st = engine.afterPass(st, "2027-01-01");
+  assert.strictEqual(st.due, null, "ladder must finish after the +21d review");
+  assert.strictEqual(engine.isDue(st, "2099-01-01"), false);
+});
+test("grade: all right passes, one wrong fails", () => {
+  const all = Object.fromEntries(hook.items.map((i) => [i.id, i.answer]));
+  assert.strictEqual(engine.grade(hook.items, all).passed, true);
+  all[hook.items[0].id] = hook.items[0].answer === "hook" ? "ask" : "hook";
+  const g = engine.grade(hook.items, all);
+  assert.strictEqual(g.passed, false);
+  assert.strictEqual(g.right, hook.items.length - 1);
+});
+
+/* --- seam: lesson data --- */
+test("lesson items: unique ids, valid answers, both languages, both answers used", () => {
+  const ids = new Set();
+  for (const it of hook.items) {
+    assert.ok(!ids.has(it.id), "duplicate id " + it.id); ids.add(it.id);
+    assert.ok(hook.choices.includes(it.answer), it.id + " answer not a choice");
+    for (const l of ["en", "zh"]) assert.ok(it[l] && it[l].q && it[l].why, it.id + " missing " + l);
+  }
+  for (const c of hook.choices) assert.ok(hook.items.some((i) => i.answer === c), "no item answers " + c);
+});
+test("lesson strings: EN and 繁中 have identical keys, none empty", () => {
+  const en = Object.keys(hook.strings.en).sort(), zh = Object.keys(hook.strings.zh).sort();
+  assert.deepStrictEqual(zh, en);
+  for (const l of ["en", "zh"]) for (const k of en) assert.ok(hook.strings[l][k].trim(), l + "." + k + " empty");
+  for (const c of hook.choices) assert.ok(hook.strings.en["choice_" + c], "missing choice_" + c);
+});
+test("every data-i18n on the lesson page has a string", () => {
+  const keys = [...read("hook/index.html").matchAll(/data-i18n="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(keys.length > 10);
+  for (const k of keys) assert.ok(hook.strings.en[k] && hook.strings.zh[k], "missing " + k);
+});
+test("landing page: every data-i18n key exists in both languages", () => {
+  const html = read("index.html");
+  const src = html.match(/var I18N = (\{[\s\S]*?\n\});/);
+  assert.ok(src, "I18N block not found");
+  const I18N = Function("return " + src[1])();
+  assert.deepStrictEqual(Object.keys(I18N.zh).sort(), Object.keys(I18N.en).sort());
+  for (const m of html.matchAll(/data-i18n="([^"]+)"/g)) assert.ok(I18N.en[m[1]] && I18N.zh[m[1]], "missing " + m[1]);
+});
+
+/* --- seam: SEO + link media card on every page --- */
+for (const [route, file] of Object.entries(PAGES)) {
+  test("media card + canonical: " + route, () => {
+    const html = read(file);
+    assert.ok(/<title>[^<]{10,}<\/title>/.test(html), "title");
+    assert.ok(meta(html, "name", "description"), "description");
+    assert.ok(html.includes('<link rel="canonical" href="' + ORIGIN + route + '">'), "canonical");
+    assert.strictEqual(meta(html, "property", "og:url"), ORIGIN + route);
+    for (const k of ["og:title", "og:description", "og:image", "og:image:alt"]) assert.ok(meta(html, "property", k), k);
+    assert.strictEqual(meta(html, "property", "og:image:width"), "1200");
+    assert.strictEqual(meta(html, "property", "og:image:height"), "630");
+    assert.strictEqual(meta(html, "name", "twitter:card"), "summary_large_image");
+    assert.ok(meta(html, "name", "twitter:description"), "twitter:description");
+  });
+  test("local assets resolve: " + route, () => {
+    const html = read(file);
+    for (const m of html.matchAll(/(?:src|href)="(\/[^"#]*)"/g)) {
+      const p = m[1].endsWith("/") ? m[1] + "index.html" : m[1];
+      assert.ok(fs.existsSync(path.join(SITE, p)), "missing " + m[1]);
+    }
+  });
+  test("in sitemap: " + route, () => assert.ok(read("sitemap.xml").includes("<loc>" + ORIGIN + route + "</loc>")));
+}
+test("og.png is a 1200×630 PNG", () => {
+  const b = fs.readFileSync(path.join(SITE, "og.png"));
+  assert.strictEqual(b.toString("ascii", 1, 4), "PNG");
+  assert.strictEqual(b.readUInt32BE(16), 1200);
+  assert.strictEqual(b.readUInt32BE(20), 630);
+});
+test("robots.txt points at the sitemap", () => assert.ok(read("robots.txt").includes("Sitemap: " + ORIGIN + "/sitemap.xml")));
+test("landing links to lesson № 1", () => assert.ok(read("index.html").includes('href="/hook/"')));
+test("no third-party scripts (zero trackers)", () => {
+  for (const f of Object.values(PAGES)) assert.ok(!/<script[^>]+src="https?:/i.test(read(f)), f);
+});
+
+console.log(failed ? "\n" + failed + " FAILED" : "\nall seams ok");
+process.exit(failed ? 1 : 0);

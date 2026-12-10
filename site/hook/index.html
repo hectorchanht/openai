@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0a0b">
+<title>The hook — Field Guide № 1 · OpenAI / OpenLLM</title>
+<meta name="description" content="Why does AI keep “forgetting” what you told it? Learn the hook: the rule that fires by itself at a fixed moment. Concept, picture, official sources and a six-question exercise.">
+<link rel="canonical" href="https://openai.dawnstudio.app/hook/">
+<meta property="og:title" content="The hook — Field Guide № 1 · OpenAI / OpenLLM">
+<meta property="og:description" content="Asking depends on memory. A hook fires every time, by itself. Learn to see the difference in six questions.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://openai.dawnstudio.app/hook/">
+<meta property="og:site_name" content="OpenAI / OpenLLM">
+<meta property="og:image" content="https://openai.dawnstudio.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="OpenAI / OpenLLM — Dawn sun rising over an open canon">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="The hook — Field Guide № 1 · OpenAI / OpenLLM">
+<meta name="twitter:description" content="Asking depends on memory. A hook fires every time, by itself. Learn to see the difference in six questions.">
+<meta name="twitter:image" content="https://openai.dawnstudio.app/og.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"LearningResource","name":"The hook — Field Guide № 1","url":"https://openai.dawnstudio.app/hook/","inLanguage":["en","zh-Hant"],"learningResourceType":"Lesson","isAccessibleForFree":true,"teaches":"The hook: an action that runs automatically at a fixed point in a machine's loop","provider":{"@type":"Organization","name":"Dawn Studio","url":"https://dawnstudio.app/"},"citation":["https://code.claude.com/docs/en/hooks-guide","https://git-scm.com/docs/githooks"]}</script>
+<style>
+:root{
+  --bg:#0a0a0b; --panel:#131315; --line:#26262b;
+  --text:#f5f2ee; --muted:#a8a29b; --accent:#e8590c; --accent-soft:#ff8a3d;
+  --good:#69b56b; --bad:#e5484d; --radius:16px;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC","Noto Sans CJK TC",sans-serif;
+  --serif:Georgia,"Times New Roman","Noto Serif TC","Noto Serif CJK TC",serif;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);line-height:1.6}
+.wrap{max-width:720px;margin:0 auto;padding:0 20px;min-width:0}
+a{color:var(--accent-soft)}
+header.utility{min-height:64px;display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid var(--line)}
+.brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:inherit;font-weight:700;min-width:0}
+.brand img{width:36px;height:36px;flex:0 0 auto}
+.brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brand .hall{color:var(--muted);font-weight:500;font-size:.85rem}
+.lang-switch{display:inline-flex;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--panel);flex:0 0 auto}
+.lang-switch button{min-width:48px;min-height:34px;padding:5px 12px;border:0;border-radius:999px;background:transparent;color:var(--muted);cursor:pointer;font:600 .88rem var(--sans)}
+.lang-switch button[aria-pressed="true"]{background:var(--text);color:var(--bg)}
+.kicker{color:var(--accent-soft);font-size:.75rem;text-transform:uppercase;letter-spacing:.13em;font-weight:700;display:block}
+.hero{padding:34px 0 6px}
+.hero h1{font-size:clamp(2.2rem,9vw,3.2rem);line-height:1.05;margin:.3em 0 .3em;font-weight:800}
+.hero .lede{font-family:var(--serif);font-size:clamp(1.1rem,4.4vw,1.35rem);color:#e8e2d9;margin:0}
+.review{margin:20px 0 0;background:var(--panel);border:1px solid #3d2c1c;border-radius:var(--radius);padding:12px 16px;color:var(--accent-soft);font-weight:600}
+section{padding:18px 0 2px}
+section>h2{font-size:clamp(1.35rem,5.5vw,1.75rem);margin:14px 0 8px}
+section>p{color:#e8e2d9;margin:0 0 12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin:0 0 12px}
+.card p{margin:0;color:#e8e2d9}
+.card .label{margin-top:10px;color:var(--muted);font-size:.85rem}
+figure{margin:0}
+figure svg{width:100%;height:auto;display:block}
+figcaption{color:var(--muted);font-size:.9rem;margin-top:10px}
+blockquote{margin:0;font-family:var(--serif);font-size:1.08rem;color:#e8e2d9;border-left:3px solid var(--accent);padding-left:14px}
+.item{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:16px;margin:0 0 12px;min-width:0}
+.item legend{float:left;width:100%;padding:0;margin-bottom:12px;font-weight:600}
+.item legend .num{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:var(--line);font-size:.85rem;margin-right:6px}
+.choices{clear:both;display:flex;gap:10px;flex-wrap:wrap}
+.choice,.retry{min-height:44px;min-width:110px;padding:8px 18px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--text);font:600 1rem var(--sans);cursor:pointer}
+.choice:hover:not([disabled]),.retry:hover{border-color:var(--accent-soft)}
+.choice[aria-pressed="true"]{background:var(--text);color:var(--bg)}
+.choice[disabled]{cursor:default}
+.choice:focus-visible,.retry:focus-visible,.lang-switch button:focus-visible{outline:2px solid var(--accent-soft);outline-offset:2px}
+.why{margin:12px 0 0;color:#e8e2d9}
+.why.ok strong{color:var(--good)}
+.why.no strong{color:var(--bad)}
+.result{background:var(--panel);border:1px solid var(--accent);border-radius:var(--radius);padding:16px 18px;margin:6px 0 12px}
+.result p{margin:0 0 8px}
+footer{display:flex;align-items:center;justify-content:space-between;gap:20px;padding-block:26px 34px;border-top:1px solid var(--line);color:var(--muted);font-size:.875rem;margin-top:26px}
+footer p{margin:0}
+@media (max-width:640px){ header.utility{min-height:56px} .brand .hall{display:none} footer{flex-direction:column;align-items:flex-start} }
+</style>
+</head>
+<body>
+<div class="wrap" id="top">
+  <header class="utility">
+    <a class="brand" href="/" aria-label="OpenAI / OpenLLM home">
+      <img src="/icon-192.png" alt="" width="36" height="36">
+      <span>OpenAI / OpenLLM</span> <span class="hall" data-i18n="hall">· Field Guide № 1</span>
+    </a>
+    <div class="lang-switch" role="group" aria-label="Language">
+      <button type="button" data-lang="en" aria-pressed="true">EN</button>
+      <button type="button" data-lang="zh" aria-pressed="false">繁中</button>
+    </div>
+  </header>
+
+  <main>
+  <div class="hero">
+    <span class="kicker" data-i18n="kicker">Field guide to structural problems · Entry № 1</span>
+    <h1 data-i18n="title">The hook</h1>
+    <p class="lede" data-i18n="lede">Why does the AI keep “forgetting” what you told it? Often it is not forgetting. You asked, when the job needed a rule that fires by itself.</p>
+    <p class="review" id="review" role="status" hidden></p>
+  </div>
+
+  <section>
+    <h2 data-i18n="conceptT">The concept, named</h2>
+    <p data-i18n="concept">A <strong>hook</strong> is a fixed moment in a machine's loop where an action you set up runs <strong>every time, by itself</strong>.</p>
+  </section>
+
+  <section>
+    <h2 data-i18n="pictureT">The picture</h2>
+    <figure class="card">
+      <svg viewBox="0 0 640 300" role="img" aria-labelledby="loopT">
+        <title id="loopT">Agent loop: session start, your message, the model decides, a tool runs, the result returns, work stops. Hook points sit at session start, before the tool, after the tool and at stop.</title>
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#a8a29b"/></marker></defs>
+        <g font-family="-apple-system,Segoe UI,sans-serif" font-size="15" fill="#f5f2ee" text-anchor="middle">
+          <rect x="20" y="30" width="150" height="54" rx="12" fill="#17171a" stroke="#26262b"/><text x="95" y="62">Session start</text>
+          <rect x="245" y="30" width="150" height="54" rx="12" fill="#17171a" stroke="#26262b"/><text x="320" y="62">Your message</text>
+          <rect x="470" y="30" width="150" height="54" rx="12" fill="#17171a" stroke="#26262b"/><text x="545" y="62">Model decides</text>
+          <rect x="470" y="200" width="150" height="54" rx="12" fill="#17171a" stroke="#26262b"/><text x="545" y="232">Tool runs</text>
+          <rect x="245" y="200" width="150" height="54" rx="12" fill="#17171a" stroke="#26262b"/><text x="320" y="232">Result back</text>
+          <rect x="20" y="200" width="150" height="54" rx="12" fill="#17171a" stroke="#26262b"/><text x="95" y="232">Work stops</text>
+        </g>
+        <g stroke="#a8a29b" stroke-width="2" fill="none" marker-end="url(#ar)">
+          <path d="M170 57H243"/><path d="M395 57H468"/><path d="M545 84V198"/><path d="M470 227H397"/>
+          <path d="M320 200C320 150 470 120 520 86"/><path d="M245 227H172"/>
+        </g>
+        <g fill="#ff8a3d"><circle cx="95" cy="30" r="9"/><circle cx="545" cy="140" r="9"/><circle cx="545" cy="254" r="9"/><circle cx="95" cy="254" r="9"/></g>
+        <g font-family="-apple-system,Segoe UI,sans-serif" font-size="13" fill="#ff8a3d">
+          <text x="110" y="20">SessionStart</text><text x="560" y="145">PreToolUse</text><text x="485" y="285">PostToolUse</text><text x="110" y="285">Stop</text>
+        </g>
+      </svg>
+      <figcaption data-i18n="pictureCap">The agent loop. Orange dots are hook points.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2 data-i18n="wallT">Why it stays invisible</h2>
+    <p data-i18n="wall">If you have never heard the word, you cannot see the problem.</p>
+  </section>
+
+  <section>
+    <h2 data-i18n="srcT">Source A — the world</h2>
+    <div class="card"><p data-i18n="srcClaude">Claude Code documentation (official).</p><p class="label"><a href="https://code.claude.com/docs/en/hooks-guide" rel="noopener">code.claude.com/docs/en/hooks-guide</a> · <a href="https://code.claude.com/docs/en/hooks" rel="noopener">reference</a></p></div>
+    <div class="card"><p data-i18n="srcGit">Git documentation (official).</p><p class="label"><a href="https://git-scm.com/docs/githooks" rel="noopener">git-scm.com/docs/githooks</a></p></div>
+    <p class="label" data-i18n="srcLabel">Evidence: official documentation, checked 2026-11-30.</p>
+  </section>
+
+  <section>
+    <h2 data-i18n="specT">Source B — Dawn specimen</h2>
+    <div class="card"><blockquote data-i18n="spec">Dawn's founder on learning the hook.</blockquote></div>
+  </section>
+
+  <section aria-labelledby="exT">
+    <h2 id="exT" data-i18n="exT">Recognise it</h2>
+    <p data-i18n="exSub">Six situations. Hook or asking?</p>
+    <div id="exercise"><noscript><p>This exercise needs JavaScript.</p></noscript></div>
+    <div class="result" id="result" role="status" aria-live="polite" hidden></div>
+  </section>
+
+  <section>
+    <h2 data-i18n="nextT">Next in the field guide</h2>
+    <p data-i18n="next">More entries are in build.</p>
+    <p><a href="/" data-i18n="back">← OpenAI / OpenLLM</a></p>
+  </section>
+  </main>
+
+  <footer>
+    <p data-i18n="footStudio">Dawn Studio · Independent software.</p>
+    <a href="https://dawnstudio.app/privacy.html" style="color:var(--muted)">Privacy</a>
+  </footer>
+</div>
+<script src="/lesson.js"></script>
+<script src="/hook/lesson-data.js"></script>
+<script>runLesson(window.LESSON);</script>
+</body>
+</html>
