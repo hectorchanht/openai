@@ -75,6 +75,21 @@ test("every data-i18n on the lesson page has a string", () => {
   assert.ok(keys.length > 10);
   for (const k of keys) assert.ok(hook.strings.en[k] && hook.strings.zh[k], "missing " + k);
 });
+test("lesson first screen: asking vs hook carry visual anchors (T19 conv-473)", () => {
+  // Text alone must not tell the two states apart: each state row in the hero has an authored SVG icon
+  // and its own pill. Removing either (or moving the strip out of the hero) breaks the 320px first screen.
+  const html = read("hook/index.html");
+  const hero = html.slice(html.indexOf('<div class="hero">'), html.indexOf("</div>", html.indexOf('class="contrast"')));
+  for (const s of ["ask", "hook"]) {
+    const row = (hero.match(new RegExp('<li class="state ' + s + '">[\\s\\S]*?</li>')) || [])[0];
+    assert.ok(row, "hero lacks the " + s + " state row");
+    assert.ok(/<svg class="ico"[^>]*aria-hidden="true"/.test(row), s + " row has no icon");
+    assert.ok(/class="pill"[^>]*data-i18n="\w+"/.test(row), s + " row has no pill");
+  }
+  const css = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  assert.ok(/\.state\.ask \.pill\{[^}]*dashed/.test(css), "ask pill must differ by border style, not hue alone");
+  assert.ok(/\.state\.hook \.pill\{[^}]*background:var\(--accent\)/.test(css), "hook pill must be filled accent");
+});
 test("landing page: every data-i18n key exists in both languages", () => {
   const html = read("index.html");
   const src = html.match(/var I18N = (\{[\s\S]*?\n\});/);
