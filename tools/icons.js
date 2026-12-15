@@ -65,7 +65,7 @@ function artBox(img) {
   return { x0, y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
 }
 
-// Area-average resample of the artwork box into a size×size black square, artwork `cover` wide, centred.
+// Area-average resample of the artwork box into a size×size black square, artwork `cover` wide, centred (raw RGB).
 function render(img, box, size, cover) {
   const scale = Math.min((size * cover) / box.w, (size * cover) / box.h);
   const dw = box.w * scale, dh = box.h * scale, dx = (size - dw) / 2, dy = (size - dh) / 2;
@@ -80,7 +80,7 @@ function render(img, box, size, cover) {
     }
     for (let k = 0; k < 3; k++) out[(y * size + x) * 3 + k] = Math.round(acc[k] / (S * S));
   }
-  return encode(size, size, out);
+  return out;
 }
 
 // Maskable: the artwork box's half-diagonal must sit inside the safe-zone circle (radius 0.40·size); 0.37 leaves margin.
@@ -98,8 +98,9 @@ const TARGETS = [
 const check = process.argv.includes("--check");
 let drift = 0;
 for (const [rel, size, cover] of TARGETS) {
-  const png = render(img, box, size, cover), file = path.join(ROOT, rel);
-  if (check) { if (!fs.existsSync(file) || !fs.readFileSync(file).equals(png)) { drift++; console.log("DRIFT " + rel); } }
-  else { fs.writeFileSync(file, png); console.log("wrote " + rel + " (" + size + "px, artwork " + Math.round(cover * 100) + "%)"); }
+  const px = render(img, box, size, cover), file = path.join(ROOT, rel);
+  // --check compares decoded pixels, not file bytes: zlib builds (local Node vs CI Node) compress differently
+  if (check) { let got = null; try { got = decode(fs.readFileSync(file)); } catch (e) { /* missing or unreadable */ } if (!got || got.w !== size || got.h !== size || !got.px.equals(px)) { drift++; console.log("DRIFT " + rel); } }
+  else { fs.writeFileSync(file, encode(size, size, px)); console.log("wrote " + rel + " (" + size + "px, artwork " + Math.round(cover * 100) + "%)"); }
 }
 if (check) { console.log(drift ? "icons DRIFT — run node tools/icons.js" : "icons OK"); process.exit(drift ? 1 : 0); }
