@@ -58,6 +58,11 @@ section>p{color:#e8e2d9;margin:0 0 12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin:0 0 12px}
 .card p{margin:0;color:#e8e2d9}
 .card .label{margin-top:10px;color:var(--muted);font-size:.85rem}
+.hint{margin:-4px 0 14px;color:var(--muted)}
+.hint summary{display:list-item;width:fit-content;padding:10px 0;cursor:pointer;color:var(--accent-soft);font-weight:600}
+.hint summary::marker{color:var(--accent-soft)}
+.hint summary:focus-visible{outline:2px solid var(--accent-soft);outline-offset:2px;border-radius:6px}
+.hint p{margin:0 0 4px}
 figure{margin:0}
 figure svg{width:100%;height:auto;display:block}
 figcaption{color:var(--muted);font-size:.9rem;margin-top:10px}
@@ -153,7 +158,8 @@ blockquote{margin:0;font-family:var(--serif);font-size:1.08rem;color:#e8e2d9;bor
 
   <section aria-labelledby="exT">
     <h2 id="exT" data-i18n="exT">Recognise it</h2>
-    <p data-i18n="exSub">Six situations. Hook or asking?</p>
+    <p data-i18n="exSub">Six situations. For each: hook or asking?</p>
+    <details class="hint"><summary data-i18n="exHintT">Which is which?</summary><p data-i18n="exHint">A <strong>hook</strong> fires by itself at a fixed moment. <strong>Asking</strong> happens only if someone remembers and the model agrees.</p></details>
     <div id="exercise"><noscript><p>This exercise needs JavaScript.</p></noscript></div>
     <div class="result" id="result" role="status" aria-live="polite" hidden></div>
   </section>

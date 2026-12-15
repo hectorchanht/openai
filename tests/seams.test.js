@@ -164,5 +164,16 @@ test("hook hero has no eyebrow/kicker above the h1 (impeccable ban)", () => {
   assert.ok(hero && !/kicker|eyebrow/.test(hero[1]), "label above the hero h1");
 });
 
+/* --- seam: explanation behind disclosure, not beside controls (design-lint T7 conv-427) --- */
+test("every page wraps its content in <main> (header controls are not beside the prose)", () => {
+  for (const f of Object.values(PAGES)) assert.strictEqual((read(f).match(/<main>/g) || []).length, 1, f + " needs exactly one <main>");
+});
+test("exercise intro stays short; the hook/asking definition sits in a closed <details>", () => {
+  // design-lint T7 counts text of weight >= 80 (CJK chars weigh 2) beside a control as explanatory prose
+  const weight = (s) => [...s].reduce((n, ch) => n + (/[\u3000-\u9fff\uf900-\ufaff]/.test(ch) ? 2 : 1), 0);
+  for (const l of ["en", "zh"]) assert.ok(weight(hook.strings[l].exSub) < 80, l + " exSub too long for the surface: " + hook.strings[l].exSub);
+  assert.ok(/<details class="hint"><summary data-i18n="exHintT">[^<]+<\/summary><p data-i18n="exHint">/.test(read("hook/index.html")), "hint details missing");
+});
+
 console.log(failed ? "\n" + failed + " FAILED" : "\nall seams ok");
 process.exit(failed ? 1 : 0);
