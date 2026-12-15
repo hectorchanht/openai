@@ -25,6 +25,7 @@
 <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
+<link rel="stylesheet" href="/chrome.css">
 <style>
 :root{
   --bg:#0a0a0b; --panel:#131315; --panel2:#17171a; --line:#26262b;
@@ -38,14 +39,6 @@ html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);line-height:1.55}
 .wrap{max-width:720px;margin:0 auto;padding:0 20px;min-width:0}
 a{color:var(--accent-soft)}
-header.utility{min-height:64px;display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid var(--line)}
-.brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:inherit;font-weight:700;letter-spacing:.02em;min-width:0}
-.brand img{width:40px;height:40px;flex:0 0 auto}
-.brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.brand .hall{color:var(--muted);font-weight:500;font-size:.85rem}
-.lang-switch{display:inline-flex;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--panel);flex:0 0 auto}
-.lang-switch button{min-width:48px;min-height:34px;padding:5px 12px;border:0;border-radius:999px;background:transparent;color:var(--muted);cursor:pointer;font:600 .88rem var(--sans)}
-.lang-switch button[aria-pressed="true"]{background:var(--text);color:var(--bg)}
 .hero{padding:38px 0 8px}
 .hero .mark{width:84px;height:84px}
 .hero h1{font-size:clamp(2.2rem,9vw,3.4rem);line-height:1.05;margin:.35em 0 .25em;font-weight:800;letter-spacing:-.01em;overflow-wrap:break-word}
@@ -68,13 +61,6 @@ section.block>p.sub{color:var(--muted)}
 .goal .card{margin:0}
 @media (max-width:640px){ .dual{grid-template-columns:1fr} }
 .goal .card strong{color:var(--text)}
-footer{display:flex;align-items:center;justify-content:space-between;gap:20px;padding-block:26px 34px;border-top:1px solid var(--line);color:var(--muted);font-size:.875rem;margin-top:26px}
-footer p{margin:0}
-footer .links{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
-.footer-legal{color:var(--muted);text-decoration:none;border-bottom:1px solid currentColor;padding-bottom:2px}
-.back-top{text-decoration:none;display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border:1px solid var(--line);border-radius:999px;color:var(--text);flex:0 0 auto}
-.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-@media (max-width:640px){ header.utility{min-height:56px} footer{align-items:flex-start;flex-direction:column} }
 .lesson{display:block;text-decoration:none;color:inherit;border-color:#3d2c1c}
 .lesson:hover{border-color:var(--accent-soft)}
 .lesson .cta{display:inline-block;margin-top:10px;color:var(--accent-soft);font-weight:700}
@@ -83,9 +69,9 @@ footer .links{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
 <body>
 <div class="wrap" id="top">
   <header class="utility">
-    <a class="brand" href="#top" aria-label="OpenAI / OpenLLM home">
-      <img src="/icon-192.png" alt="OpenAI / OpenLLM logo" width="40" height="40">
-      <span>OpenAI / OpenLLM</span> <span class="hall" data-i18n="hall">· Dawn Studio flagship</span>
+    <a class="brand" href="/" aria-label="OpenAI / OpenLLM home">
+      <img src="/icon-192.png" alt="" width="40" height="40">
+      <span>OpenAI / OpenLLM</span> <span class="hall" data-i18n="hall"></span>
     </a>
     <div class="lang-switch" role="group" aria-label="Language">
       <button type="button" data-lang="en" aria-pressed="true">EN</button>

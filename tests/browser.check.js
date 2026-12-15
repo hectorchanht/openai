@@ -44,6 +44,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await ev("localStorage.clear()");
   await send("Page.navigate", { url: BASE + "/" }); await sleep(2000);
   ok("landing links to lesson", await ev("!!document.querySelector('a[href=\"/hook/\"]')"));
+  // 320px (narrowest phone): shared chrome fits, nothing scrolls sideways. SHOTS=<dir> saves screenshots.
+  await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 2, mobile: true });
+  for (const route of ["/", "/hook/"]) {
+    await send("Page.navigate", { url: BASE + route }); await sleep(2000);
+    ok("320px " + route + ": no horizontal scroll", await ev("document.documentElement.scrollWidth <= 320"));
+    ok("320px " + route + ": shared header — brand + lang switch inside the viewport", await ev(`(() => {
+      const h = document.querySelector('header.utility'), s = h && h.querySelector('.lang-switch'), b = h && h.querySelector('.brand');
+      return !!(s && b) && s.getBoundingClientRect().right <= 320 && b.getBoundingClientRect().left >= 0; })()`));
+    ok("320px " + route + ": shared footer + chrome.css applied", await ev("getComputedStyle(document.querySelector('footer')).borderTopStyle === 'solid' && !!document.querySelector('footer .back-top')"));
+    if (process.env.SHOTS) {
+      const shot = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+      fs.writeFileSync(path.join(process.env.SHOTS, "w320" + route.replace(/\//g, "_") + "top.png"), Buffer.from(shot.result.data, "base64"));
+      await ev("window.scrollTo(0, document.body.scrollHeight)"); await sleep(300);
+      const end = await send("Page.captureScreenshot", { format: "png" });
+      fs.writeFileSync(path.join(process.env.SHOTS, "w320" + route.replace(/\//g, "_") + "end.png"), Buffer.from(end.result.data, "base64"));
+    }
+  }
   ok("no JS errors", errors.length === 0 || (console.log(errors), false));
   sock.close(); chrome.kill();
   const bad = checks.filter((c) => !c[1]).length;

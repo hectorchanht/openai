@@ -24,6 +24,7 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
+<link rel="stylesheet" href="/chrome.css">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"LearningResource","name":"The hook — Field Guide № 1","url":"https://openai.dawnstudio.app/hook/","inLanguage":["en","zh-Hant"],"learningResourceType":"Lesson","isAccessibleForFree":true,"teaches":"The hook: an action that runs automatically at a fixed point in a machine's loop","provider":{"@type":"Organization","name":"Dawn Studio","url":"https://dawnstudio.app/"},"citation":["https://code.claude.com/docs/en/hooks-guide","https://git-scm.com/docs/githooks"]}</script>
 <style>
 :root{
@@ -38,15 +39,6 @@ html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);line-height:1.6}
 .wrap{max-width:720px;margin:0 auto;padding:0 20px;min-width:0}
 a{color:var(--accent-soft)}
-header.utility{min-height:64px;display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid var(--line)}
-.brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:inherit;font-weight:700;min-width:0}
-.brand img{width:36px;height:36px;flex:0 0 auto}
-.brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.brand .hall{color:var(--muted);font-weight:500;font-size:.85rem}
-.lang-switch{display:inline-flex;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--panel);flex:0 0 auto}
-.lang-switch button{min-width:48px;min-height:34px;padding:5px 12px;border:0;border-radius:999px;background:transparent;color:var(--muted);cursor:pointer;font:600 .88rem var(--sans)}
-.lang-switch button[aria-pressed="true"]{background:var(--text);color:var(--bg)}
-.kicker{color:var(--accent-soft);font-size:.75rem;text-transform:uppercase;letter-spacing:.13em;font-weight:700;display:block}
 .hero{padding:34px 0 6px}
 .hero h1{font-size:clamp(2.2rem,9vw,3.2rem);line-height:1.05;margin:.3em 0 .3em;font-weight:800}
 .hero .lede{font-family:var(--serif);font-size:clamp(1.1rem,4.4vw,1.35rem);color:#e8e2d9;margin:0}
@@ -78,23 +70,20 @@ blockquote{margin:0;font-family:var(--serif);font-size:1.08rem;color:#e8e2d9;bor
 .choice:hover:not([disabled]),.retry:hover{border-color:var(--accent-soft)}
 .choice[aria-pressed="true"]{background:var(--text);color:var(--bg)}
 .choice[disabled]{cursor:default}
-.choice:focus-visible,.retry:focus-visible,.lang-switch button:focus-visible{outline:2px solid var(--accent-soft);outline-offset:2px}
+.choice:focus-visible,.retry:focus-visible{outline:2px solid var(--accent-soft);outline-offset:2px}
 .why{margin:12px 0 0;color:#e8e2d9}
 .why.ok strong{color:var(--good)}
 .why.no strong{color:var(--bad)}
 .result{background:var(--panel);border:1px solid var(--accent);border-radius:var(--radius);padding:16px 18px;margin:6px 0 12px}
 .result p{margin:0 0 8px}
-footer{display:flex;align-items:center;justify-content:space-between;gap:20px;padding-block:26px 34px;border-top:1px solid var(--line);color:var(--muted);font-size:.875rem;margin-top:26px}
-footer p{margin:0}
-@media (max-width:640px){ header.utility{min-height:56px} .brand .hall{display:none} footer{flex-direction:column;align-items:flex-start} }
 </style>
 </head>
 <body>
 <div class="wrap" id="top">
   <header class="utility">
     <a class="brand" href="/" aria-label="OpenAI / OpenLLM home">
-      <img src="/icon-192.png" alt="" width="36" height="36">
-      <span>OpenAI / OpenLLM</span> <span class="hall" data-i18n="hall">· Field Guide № 1</span>
+      <img src="/icon-192.png" alt="" width="40" height="40">
+      <span>OpenAI / OpenLLM</span> <span class="hall" data-i18n="hall"></span>
     </a>
     <div class="lang-switch" role="group" aria-label="Language">
       <button type="button" data-lang="en" aria-pressed="true">EN</button>
@@ -104,7 +93,6 @@ footer p{margin:0}
 
   <main>
   <div class="hero">
-    <span class="kicker" data-i18n="kicker">Field guide to structural problems · Entry № 1</span>
     <h1 data-i18n="title">The hook</h1>
     <p class="lede" data-i18n="lede">Why does the AI keep “forgetting” what you told it? Often it is not forgetting. You asked, when the job needed a rule that fires by itself.</p>
     <ul class="contrast">
@@ -179,7 +167,14 @@ footer p{margin:0}
 
   <footer>
     <p data-i18n="footStudio">Dawn Studio · Independent software.</p>
-    <a href="https://dawnstudio.app/privacy.html" style="color:var(--muted)">Privacy</a>
+    <div class="links">
+      <a class="footer-legal" href="https://dawnstudio.app/examples">Examples</a>
+      <a class="footer-legal" href="https://dawnstudio.app/changelog">Changelog</a>
+      <a class="footer-legal" href="https://dawnstudio.app/blog">Blog</a>
+      <a class="footer-legal" href="https://dawnstudio.app/canon">Canon</a>
+      <a class="footer-legal" href="https://dawnstudio.app/privacy.html">Privacy</a>
+      <a class="back-top" href="#top" aria-label="Back to top"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7 8 2.5 12.5 7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr-only">Back to top</span></a>
+    </div>
   </footer>
 </div>
 <script src="/lesson.js"></script>

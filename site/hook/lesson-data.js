@@ -41,7 +41,6 @@
     strings: {
       en: {
         hall: "· Field Guide № 1",
-        kicker: "Field guide to structural problems · Entry № 1",
         title: "The hook",
         lede: "Why does the AI keep “forgetting” what you told it? Often it is not forgetting. You asked, when the job needed a rule that fires by itself.",
         askPill: "Asking",
@@ -81,7 +80,6 @@
       },
       zh: {
         hall: "· 圖鑑 № 1",
-        kicker: "結構問題圖鑑 · 第一號",
         title: "Hook（鈎子）",
         lede: "點解 AI 成日「唔記得」你講過嘅嘢？好多時唔係佢唔記得。係你用咗「叫」，但份工需要嘅係一條會自己觸發嘅規則。",
         askPill: "叫",

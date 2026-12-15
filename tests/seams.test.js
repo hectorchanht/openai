@@ -148,5 +148,21 @@ test("icons match tools/icons.js output (centred, safe zone) — rerun it after 
   assert.strictEqual(r.status, 0, r.stdout + r.stderr);
 });
 
+/* --- seam: one shared chrome (design-lint T2 conv-409) — pages carry the stamped chrome/ fragments --- */
+test("every page's header/footer is the stamped chrome/ fragment (tools/chrome.js --check)", () => {
+  const r = require("child_process").spawnSync(process.execPath, [path.join(__dirname, "..", "tools", "chrome.js"), "--check"], { encoding: "utf8" });
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+});
+test("every page links the shared chrome.css and fills the hall label", () => {
+  assert.ok(fs.existsSync(path.join(SITE, "chrome.css")), "site/chrome.css missing");
+  for (const f of Object.values(PAGES)) assert.ok(read(f).includes('<link rel="stylesheet" href="/chrome.css">'), f + " does not link /chrome.css");
+  assert.ok(hook.strings.en.hall && hook.strings.zh.hall, "lesson page has no hall label");
+  assert.ok(/hall:"[^"]+"/.test(read("index.html")), "landing has no hall label");
+});
+test("hook hero has no eyebrow/kicker above the h1 (impeccable ban)", () => {
+  const hero = read("hook/index.html").match(/<div class="hero">([\s\S]*?)<h1/);
+  assert.ok(hero && !/kicker|eyebrow/.test(hero[1]), "label above the hero h1");
+});
+
 console.log(failed ? "\n" + failed + " FAILED" : "\nall seams ok");
 process.exit(failed ? 1 : 0);
