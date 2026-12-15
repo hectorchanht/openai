@@ -12,3 +12,8 @@ Founded by Hector, 2026-11-22. Founding brief: Dawn canon (openai-openllm-foundi
 - Push to `main` → `.github/workflows/deploy.yml`: seam tests → `wrangler pages deploy site` (project `openai`) → `node tests/live.check.js` (every file under `site/` must byte-match both live hostnames, else red).
 - Needs repo secrets `CLOUDFLARE_API_TOKEN` (Pages:Edit) + `CLOUDFLARE_ACCOUNT_ID`. Without them nothing deploys and the live check goes red.
 - Local: `node tests/seams.test.js && node tests/engine.test.js && node tests/coverage.test.js`; real Chrome: `node tests/browser.check.js <baseURL>`.
+
+## Shared chrome + icons (design-lint T2 / T3)
+- Header/footer: edit `chrome/header.html` / `chrome/footer.html`, then `node tools/chrome.js` re-stamps every page; styles in `site/chrome.css`. Seam test fails on drift.
+- App icons: `node tools/icons.js` rebuilds all PNG icons (regular 66% centred + maskable safe-zone) from `tools/icon-master-512.png`. Seam test fails on drift.
+- Design lint: `node ~/agent-board/tools/design-lint/lint.js check . --no-t1`.
