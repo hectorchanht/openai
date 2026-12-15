@@ -134,5 +134,19 @@ test("no third-party scripts (zero trackers)", () => {
   for (const f of Object.values(PAGES)) assert.ok(!/<script[^>]+src="https?:/i.test(read(f)), f);
 });
 
+/* --- seam: app icons (design-lint T3 conv-411) — black surround, centred art, own maskable files --- */
+test("manifest: regular + maskable icons, each file on disk, maskable not the same file", () => {
+  const m = JSON.parse(read("site.webmanifest"));
+  const mask = m.icons.filter((i) => /maskable/.test(i.purpose || "")), any = m.icons.filter((i) => /any/.test(i.purpose || "any"));
+  assert.ok(mask.some((i) => i.sizes === "512x512"), "no 512 maskable icon");
+  assert.ok(any.some((i) => i.sizes === "512x512"), "no 512 regular icon");
+  for (const i of m.icons) assert.ok(fs.existsSync(path.join(SITE, i.src)), i.src + " missing");
+  for (const i of mask) assert.ok(!any.some((a) => a.src === i.src), i.src + " doubles as regular icon");
+});
+test("icons match tools/icons.js output (centred, safe zone) — rerun it after changing the master", () => {
+  const r = require("child_process").spawnSync(process.execPath, [path.join(__dirname, "..", "tools", "icons.js"), "--check"], { encoding: "utf8" });
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+});
+
 console.log(failed ? "\n" + failed + " FAILED" : "\nall seams ok");
 process.exit(failed ? 1 : 0);
