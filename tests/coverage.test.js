@@ -5,11 +5,15 @@
  *    finished ladder on load, final rung, corrupt saved state, practice pass
  *  - string placeholders vs the params the runner supplies
  *  - static seams: JSON-LD, web manifest icons, sitemap → files
+ * Added 2026-12-21: the deploy gate (tests/live.check.js) and both generators (tools/) go red when they should.
  * Run: node tests/coverage.test.js   (exit 1 on any failure; KNOWN-BUG does not fail) */
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 const vm = require("vm");
+const zlib = require("zlib");
+const { spawnSync } = require("child_process");
 const assert = require("assert");
 
 const SITE = path.join(__dirname, "..", "site");
@@ -245,6 +249,163 @@ test("every sitemap URL is on the canonical origin and maps to a file", () => {
     const p = u.slice(ORIGIN.length);
     assert.ok(fs.existsSync(path.join(SITE, p.endsWith("/") ? p + "index.html" : p)), "no file for " + u);
   }
+});
+
+/* ---------- 5. deploy gate + generators: they must go red when something is wrong ----------
+ * Each script runs as a child process inside a throwaway copy, never on the real site/. */
+const ROOT = path.join(__dirname, "..");
+const tmpDirs = [];
+function sandbox(...dirs) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-cov-"));
+  tmpDirs.push(dir);
+  for (const d of dirs) fs.cpSync(path.join(ROOT, d), path.join(dir, d), { recursive: true });
+  return dir;
+}
+process.on("exit", () => tmpDirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+function run(dir, args, env) {
+  const r = spawnSync(process.execPath, args, { cwd: dir, encoding: "utf8", timeout: 60000, env: Object.assign({}, process.env, env) });
+  return { status: r.status, out: r.stdout + r.stderr };
+}
+
+/* tests/live.check.js against a small site/ and a stubbed fetch (no network).
+ * Unknown paths answer 200 + the home page, as Pages does when a site has no 404.html. */
+const LIVE_FILES = {
+  "index.html": "<h1>home</h1>", "hook/index.html": "<h1>hook</h1>", "about.html": "<h1>about</h1>",
+  "app.js": "run()", "pic.png": Buffer.from([137, 80, 0, 255, 254, 10]),
+};
+const LIVE_URLS = { "index.html": "/", "hook/index.html": "/hook/", "about.html": "/about", "app.js": "/app.js", "pic.png": "/pic.png" };
+function liveCheck(faults = {}, origins = ["https://a.test"]) {
+  const dir = sandbox();
+  fs.mkdirSync(path.join(dir, "tests"));
+  fs.copyFileSync(path.join(ROOT, "tests", "live.check.js"), path.join(dir, "tests", "live.check.js"));
+  const live = {};
+  for (const [f, body] of Object.entries(LIVE_FILES)) {
+    fs.mkdirSync(path.dirname(path.join(dir, "site", f)), { recursive: true });
+    fs.writeFileSync(path.join(dir, "site", f), body);
+    live[LIVE_URLS[f]] = Buffer.from(body).toString("base64");
+  }
+  fs.writeFileSync(path.join(dir, "stub.js"), "const live = " + JSON.stringify(live) + ", faults = " + JSON.stringify(faults) + ";\n" +
+    "globalThis.fetch = async (url) => {\n" +
+    "  console.log('REQ ' + url);\n" +
+    "  const f = faults[url] || {}, p = new URL(url).pathname;\n" +
+    "  if (f.throws) throw new Error(f.throws);\n" +
+    "  const body = f.body !== undefined ? Buffer.from(f.body) : Buffer.from(f.missing || !(p in live) ? live['/'] : live[p], 'base64');\n" +
+    "  return new Response(body, { status: f.status || 200 });\n" +
+    "};\n");
+  const r = run(dir, ["--require", path.join(dir, "stub.js"), path.join(dir, "tests", "live.check.js"), ...origins]);
+  r.asked = [...r.out.matchAll(/^REQ (.*)$/gm)].map((m) => m[1]).sort();
+  return r;
+}
+test("live check: green only after asking for every file, at its Pages URL, on every origin", () => {
+  const r = liveCheck({}, ["https://a.test/", "https://b.test"]);
+  assert.strictEqual(r.status, 0, r.out);
+  assert.deepStrictEqual(r.asked, ["https://a.test", "https://b.test"].flatMap((o) => Object.values(LIVE_URLS).map((u) => o + u)).sort());
+  assert.ok(r.out.includes("live ok · 10 files match GitHub"), r.out);
+});
+test("live check: with no arguments it checks both production hostnames", () => {
+  const r = liveCheck({}, []);
+  assert.strictEqual(r.status, 0, r.out);
+  assert.deepStrictEqual([...new Set(r.asked.map((u) => new URL(u).origin))], ["https://openai.dawnstudio.app", "https://openllm.dawnstudio.app"]);
+});
+test("live check: red on stale content, a missing file served as the home page, a non-200, or a dead host", () => {
+  const url = "https://b.test/app.js";
+  const cases = {
+    stale: { body: "old()" }, "missing → home page": { missing: true },
+    "right bytes but HTTP 500": { status: 500 }, "network error": { throws: "ECONNREFUSED" },
+  };
+  for (const [name, fault] of Object.entries(cases)) {
+    const r = liveCheck({ [url]: fault }, ["https://a.test", "https://b.test"]);
+    assert.strictEqual(r.status, 1, name + " passed the gate:\n" + r.out);
+    assert.ok(r.out.includes(fault.throws ? "FAIL ECONNREFUSED" : "FAIL " + url), name + ":\n" + r.out);
+    assert.ok(!r.out.includes("live ok"), name);
+  }
+});
+
+test("chrome tool: --check goes red on drift, a missing part and a duplicate, and writes nothing", () => {
+  const page = "site/hook/index.html", clean = fs.readFileSync(path.join(ROOT, page), "utf8");
+  const footer = clean.match(/<footer>[\s\S]*?<\/footer>/)[0];
+  const cases = {
+    "DRIFT footer": clean.replace(footer, () => footer.replace("</footer>", "<p>hand edit</p></footer>")),
+    "MISSING footer": clean.replace(footer, ""),
+    "DUPLICATE footer": clean.replace(footer, () => footer + footer),
+  };
+  const dir = sandbox("tools", "chrome", "site");
+  assert.strictEqual(run(dir, ["tools/chrome.js", "--check"]).status, 0);
+  for (const [want, html] of Object.entries(cases)) {
+    fs.writeFileSync(path.join(dir, page), html);
+    const r = run(dir, ["tools/chrome.js", "--check"]);
+    assert.strictEqual(r.status, 1, want + ":\n" + r.out);
+    assert.ok(r.out.includes(want + " in " + page), r.out);
+    assert.strictEqual(fs.readFileSync(path.join(dir, page), "utf8"), html, "--check rewrote the page");
+  }
+});
+test("chrome tool: a fragment edit reaches every page literally and touches nothing else", () => {
+  const dir = sandbox("tools", "chrome", "site"), pages = ["site/index.html", "site/hook/index.html"];
+  const get = (p) => fs.readFileSync(path.join(dir, p), "utf8");
+  const before = pages.map(get);
+  // $& and $1 are special in String.replace: the text must arrive as typed
+  const frag = get("chrome/footer.html").trim().replace("</footer>", () => "<p>US$1 $& more</p></footer>");
+  fs.writeFileSync(path.join(dir, "chrome/footer.html"), frag + "\n");
+  assert.strictEqual(run(dir, ["tools/chrome.js", "--check"]).status, 1);
+  const r = run(dir, ["tools/chrome.js"]);
+  assert.strictEqual(r.status, 0, r.out);
+  const rest = (html) => html.replace(/<footer>[\s\S]*?<\/footer>/, "");
+  pages.forEach((p, i) => {
+    assert.ok(get(p).includes(frag), p + " did not get the new footer");
+    assert.strictEqual(rest(get(p)), rest(before[i]), p + " changed outside the footer");
+  });
+  assert.strictEqual(run(dir, ["tools/chrome.js", "--check"]).status, 0);
+});
+
+/* Reads what tools/icons.js writes (RGB, filter 0 on every row), independently of its own decoder. */
+function pngPixels(file) {
+  const b = fs.readFileSync(file), size = b.readUInt32BE(16), idat = [];
+  for (let p = 8; p < b.length; p += 12 + b.readUInt32BE(p)) if (b.toString("ascii", p + 4, p + 8) === "IDAT") idat.push(b.subarray(p + 8, p + 8 + b.readUInt32BE(p)));
+  const raw = zlib.inflateSync(Buffer.concat(idat)), row = size * 3 + 1;
+  assert.strictEqual(raw.length, size * row, file + " is not 8-bit RGB");
+  for (let y = 0; y < size; y++) assert.strictEqual(raw[y * row], 0, file + " uses a PNG row filter");
+  return { b, size, raw, at: (x, y) => [0, 1, 2].map((k) => raw[y * row + 1 + x * 3 + k]) };
+}
+test("maskable icons: all artwork is inside the safe-zone circle (radius 40%)", () => {
+  for (const f of ["icon-maskable-512.png", "icon-maskable-192.png"]) {
+    const { size, at } = pngPixels(path.join(SITE, f)), bg = at(0, 0);
+    let art = 0, far = 0;
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      if (!at(x, y).some((v, k) => Math.abs(v - bg[k]) > 24)) continue;
+      art++; far = Math.max(far, Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / size);
+    }
+    assert.ok(art > size * size * 0.02, f + " looks empty");
+    assert.ok(far <= 0.4, f + " artwork reaches " + (far * 100).toFixed(1) + "% from the centre");
+  }
+});
+test("icon tool: --check ignores recompression but goes red on wrong pixels, wrong size or a missing icon; a rerun repairs", () => {
+  const dir = sandbox("tools", "site"), at = (f) => path.join(dir, "site", f);
+  const check = () => run(dir, ["tools/icons.js", "--check"]);
+  // same pixels, different compressed bytes (what another Node/zlib build produces); CRCs left 0, the tool does not read them
+  const { b, raw } = pngPixels(at("icon-192.png"));
+  const chunk = (type, data) => { const h = Buffer.alloc(8); h.writeUInt32BE(data.length); h.write(type, 4, "ascii"); const c = Buffer.concat([h, data, Buffer.alloc(4)]); return c; };
+  const again = Buffer.concat([b.subarray(0, 33), chunk("IDAT", zlib.deflateSync(raw, { level: 0 })), chunk("IEND", Buffer.alloc(0))]);
+  assert.ok(!again.equals(b));
+  fs.writeFileSync(at("icon-192.png"), again);
+  let r = check();
+  assert.strictEqual(r.status, 0, "recompressed icon reported as drift:\n" + r.out);
+  fs.copyFileSync(at("icon-512.png"), at("icon-maskable-512.png"));  // right size, wrong artwork scale
+  fs.copyFileSync(at("icon-512.png"), at("icon-192.png"));           // wrong size
+  fs.rmSync(at("apple-touch-icon.png"));                             // missing
+  r = check();
+  assert.strictEqual(r.status, 1, r.out);
+  assert.deepStrictEqual([...r.out.matchAll(/^DRIFT site\/(.*)$/gm)].map((m) => m[1]).sort(), ["apple-touch-icon.png", "icon-192.png", "icon-maskable-512.png"]);
+  assert.strictEqual(run(dir, ["tools/icons.js"]).status, 0);
+  r = check();
+  assert.strictEqual(r.status, 0, r.out);
+});
+
+test("CI runs every tests/*.test.js before it deploys", () => {
+  const yml = fs.readFileSync(path.join(ROOT, ".github", "workflows", "deploy.yml"), "utf8");
+  const deploy = yml.search(/^\s*run: .*wrangler\S* pages deploy site/m);
+  assert.ok(deploy > 0, "no deploy step");
+  const gate = yml.slice(0, deploy).split("\n").map((l) => l.trim());
+  for (const f of fs.readdirSync(__dirname).filter((n) => n.endsWith(".test.js"))) assert.ok(gate.includes("node tests/" + f), f + " is not in the deploy gate");
 });
 
 console.log("\n" + (failed ? failed + " FAILED" : "all coverage tests ok") + (known ? " · " + known + " known bug(s)" : ""));
