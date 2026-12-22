@@ -130,6 +130,7 @@ function bootLesson(opts = {}) {
   const els = { exercise: el(), result: el(), review: el() };
   page.document.getElementById = (id) => els[id];
   const st = fakeStorage(opts.storage, false);
+  if (opts.fullStorage) st.api.setItem = () => { throw new Error("QuotaExceededError"); };
   const now = opts.now || "2026-12-08T10:00:00Z";
   class FakeDate extends Date { constructor(...a) { a.length ? super(...a) : super(now); } }
   const ctx = vm.createContext({ document: page.document, localStorage: st.api, Date: FakeDate, JSON, Object, String, isNaN });
@@ -145,6 +146,7 @@ function bootLesson(opts = {}) {
   return Object.assign(page, {
     L, els, ls: st.ls,
     lang: (l) => page.docClick(page.buttons.find((b) => b.getAttribute("data-lang") === l)),
+    choose: (itemId, c) => page.docClick(choice(itemId, c)),
     passAll: () => L.items.forEach((it) => page.docClick(choice(it.id, it.answer))),
     saved: () => JSON.parse(st.ls.get(KEY) || "null"),
   });
@@ -398,6 +400,93 @@ test("icon tool: --check ignores recompression but goes red on wrong pixels, wro
   assert.strictEqual(run(dir, ["tools/icons.js"]).status, 0);
   r = check();
   assert.strictEqual(r.status, 0, r.out);
+});
+
+/* ---------- 6. what a learner sees when the page wiring, the saved state or the copy is off ---------- */
+test("hook page: its own script tags, in order, boot the lesson into elements that exist", () => {
+  const ids = new Set([...HOOK_HTML.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+  const page = fakePage(HOOK_HTML), els = {};
+  page.document.getElementById = (id) => (ids.has(id) ? (els[id] = els[id] || { innerHTML: "", textContent: "", hidden: false }) : null);
+  const ctx = vm.createContext({ document: page.document, localStorage: fakeStorage().api });
+  ctx.window = ctx;
+  const tags = [...HOOK_HTML.matchAll(/<script(?![^>]*ld\+json)([^>]*)>([\s\S]*?)<\/script>/g)];
+  assert.ok(tags.length, "no scripts on the page");
+  for (const [, attrs, inline] of tags) {
+    const src = attrs.match(/src="([^"]+)"/);
+    vm.runInContext(src ? read(src[1].slice(1)) : inline, ctx);
+  }
+  assert.strictEqual((els.exercise.innerHTML.match(/<fieldset/g) || []).length, hook.items.length);
+});
+test("landing: the HTML served before JS (crawlers, no-JS readers) says what the EN strings say", () => {
+  const flat = (t) => t.replace(/\s+/g, " ").trim();
+  const seen = [...LANDING.matchAll(/<(\w+)[^>]*data-i18n="([^"]+)"[^>]*>([\s\S]*?)<\/\1>/g)];
+  assert.strictEqual(seen.length, (LANDING.match(/data-i18n="/g) || []).length, "some data-i18n elements were not compared");
+  // hall: the shared chrome fragment ships it empty and each page's strings fill it
+  for (const [, , key, html] of seen) if (key !== "hall") assert.strictEqual(flat(html), flat(I18N.en[key]), key);
+});
+test("hook page: every text block has a no-JS fallback", () => {
+  for (const [, , key, html] of HOOK_HTML.matchAll(/<(\w+)[^>]*data-i18n="([^"]+)"[^>]*>([\s\S]*?)<\/\1>/g))
+    if (key !== "hall") assert.ok(html.trim(), key + " is empty until JS runs");
+});
+test("runner: answering marks only that item: choice pressed, its buttons disabled, the right verdict", () => {
+  const p = bootLesson(), [a, b] = p.L.items, wrong = p.L.choices.find((c) => c !== b.answer);
+  p.choose(a.id, a.answer); p.choose(b.id, wrong);
+  const boxes = p.els.exercise.innerHTML.split("<fieldset").slice(1);
+  const state = (h) => ({
+    pressed: [...h.matchAll(/data-choice="(\w+)" aria-pressed="true"/g)].map((m) => m[1]),
+    disabled: (h.match(/ disabled>/g) || []).length, verdict: (h.match(/class="why (\w+)"/) || [])[1],
+  });
+  assert.deepStrictEqual(state(boxes[0]), { pressed: [a.answer], disabled: p.L.choices.length, verdict: "ok" });
+  assert.deepStrictEqual(state(boxes[1]), { pressed: [wrong], disabled: p.L.choices.length, verdict: "no" });
+  for (const h of boxes.slice(2)) assert.deepStrictEqual(state(h), { pressed: [], disabled: 0, verdict: undefined });
+});
+test("runner: switching language mid-exercise keeps the answers given, translated", () => {
+  const p = bootLesson(), it = p.L.items[0];
+  p.choose(it.id, it.answer);
+  p.lang("zh");
+  assert.strictEqual((p.els.exercise.innerHTML.match(/class="why /g) || []).length, 1);
+  assert.ok(p.els.exercise.innerHTML.includes(hook.strings.zh.right));
+  assert.strictEqual(p.els.result.hidden, true);
+});
+test("runner: a click outside any button changes nothing", () => {
+  const p = bootLesson(), before = p.els.exercise.innerHTML;
+  p.docClick({}); // a target with no closest(), e.g. the document
+  p.docClick({ closest: () => null });
+  assert.strictEqual(p.els.exercise.innerHTML, before);
+  assert.strictEqual(p.ls.size, 0);
+});
+knownBug("runner: when the review cannot be saved (storage full), it must not promise a review date", () => {
+  const p = bootLesson({ fullStorage: true });
+  p.passAll();
+  assert.strictEqual(p.saved(), null, "precondition: nothing saved");
+  assert.ok(!p.els.result.innerHTML.includes("2026-12-09"), "page says a review is scheduled for 2026-12-09, but nothing was saved");
+});
+knownBug("runner: saved state with a due date but no step still shows the result", () => {
+  const p = bootLesson({ storage: { [KEY]: JSON.stringify({ due: "2026-12-08" }) } });
+  p.passAll(); // throws RangeError on the last answer, before the result is written
+  assert.ok(p.els.result.innerHTML.includes(hook.strings.en.passed));
+});
+test("platform-stores.json declares exactly the localStorage keys the site writes", () => {
+  const declared = JSON.parse(fs.readFileSync(path.join(ROOT, "platform-stores.json"), "utf8")).stores
+    .filter((x) => x.kind === "localStorage").map((x) => x.name);
+  const landing = bootLanding(), lesson = bootLesson();
+  landing.click("zh"); lesson.lang("zh"); lesson.passAll();
+  const written = [...new Set([...landing.ls.keys(), ...lesson.ls.keys()])];
+  const covers = (name, key) => (name.endsWith("*") ? key.startsWith(name.slice(0, -1)) : key === name);
+  for (const k of written) assert.ok(declared.some((n) => covers(n, k)), k + " is written but not declared");
+  for (const n of declared) assert.ok(written.some((k) => covers(n, k)), n + " is declared but never written");
+});
+test("CI: a branch push deploys as that branch, never as production; the daily run deploys nothing", () => {
+  const yml = fs.readFileSync(path.join(ROOT, ".github", "workflows", "deploy.yml"), "utf8");
+  const steps = yml.split(/^ {6}- /m).slice(1);
+  const deploys = steps.filter((x) => /wrangler\S* pages deploy/.test(x));
+  assert.strictEqual(deploys.length, 1);
+  assert.match(deploys[0], /--branch "\$GITHUB_REF_NAME"/);
+  assert.match(deploys[0], /^ *if: github\.event_name != 'schedule' && /m);
+  const live = steps.filter((x) => x.includes("node tests/live.check.js"));
+  assert.strictEqual(live.length, 1);
+  assert.match(live[0], /^ *if: github\.ref == 'refs\/heads\/main'$/m);
+  assert.match(live[0], /^ *exit 1$/m);
 });
 
 test("CI runs every tests/*.test.js before it deploys", () => {
