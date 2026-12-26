@@ -103,7 +103,7 @@
           '<div class="choices">';
         for (var c = 0; c < L.choices.length; c++) {
           var ch = L.choices[c];
-          html += '<button type="button" class="choice" data-choice="' + ch + '" aria-pressed="' + (chosen === ch) + '"' +
+          html += '<button type="button" class="btn choice" data-choice="' + ch + '" aria-pressed="' + (chosen === ch) + '"' +
             (chosen ? " disabled" : "") + ">" + esc(s("choice_" + ch)) + "</button>";
         }
         html += "</div>";
@@ -127,7 +127,7 @@
           (st.due ? "<p>" + esc(fill(s("scheduled"), { date: st.due })) + "</p>" : "<p>" + esc(s("ladderDone")) + "</p>");
       } else {
         result.innerHTML = "<p><strong>" + esc(fill(s("score"), g)) + "</strong> " + esc(s("retry")) + "</p>" +
-          '<button type="button" class="retry">' + esc(s("retryBtn")) + "</button>";
+          '<button type="button" class="btn retry">' + esc(s("retryBtn")) + "</button>";
       }
       renderReview();
     }

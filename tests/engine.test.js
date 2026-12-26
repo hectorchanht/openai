@@ -118,7 +118,7 @@ test("runner: renders every item with every choice, nothing answered", () => {
   const ui = boot();
   const html = ui.els.exercise.innerHTML;
   assert.strictEqual((html.match(/<fieldset class="item"/g) || []).length, ui.L.items.length);
-  assert.strictEqual((html.match(/class="choice"/g) || []).length, ui.L.items.length * ui.L.choices.length);
+  assert.strictEqual((html.match(/class="btn choice"/g) || []).length, ui.L.items.length * ui.L.choices.length);
   assert.ok(!/ disabled/.test(html));
   assert.strictEqual(ui.els.result.hidden, true);
   assert.strictEqual(ui.els.review.hidden, true, "no saved state → no review line");
@@ -136,7 +136,7 @@ test("runner: one miss → score + retry, nothing saved; retry clears answers", 
   ui.answerAll(true);
   const n = ui.L.items.length;
   assert.ok(ui.els.result.innerHTML.includes((n - 1) + " / " + n), ui.els.result.innerHTML);
-  assert.ok(ui.els.result.innerHTML.includes('class="retry"'));
+  assert.ok(ui.els.result.innerHTML.includes('class="btn retry"'));
   assert.strictEqual(ui.saved(), null);
   ui.retry();
   assert.strictEqual(ui.els.result.hidden, true);
