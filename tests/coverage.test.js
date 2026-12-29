@@ -126,18 +126,18 @@ const HOOK_HTML = read("hook/index.html");
 const KEY = "openai-review-hook";
 function bootLesson(opts = {}) {
   const page = fakePage(HOOK_HTML);
-  const el = () => ({ innerHTML: "", textContent: "", hidden: false, scrollIntoView() {} });
+  const el = () => ({ innerHTML: "", textContent: "", hidden: false, scrolled: 0, scrollIntoView() { this.scrolled++; } });
   const els = { exercise: el(), result: el(), review: el() };
   page.document.getElementById = (id) => els[id];
   const st = fakeStorage(opts.storage, false);
   if (opts.fullStorage) st.api.setItem = () => { throw new Error("QuotaExceededError"); };
-  const now = opts.now || "2026-12-08T10:00:00Z";
+  let now = opts.now || "2026-12-08T10:00:00Z";
   class FakeDate extends Date { constructor(...a) { a.length ? super(...a) : super(now); } }
   const ctx = vm.createContext({ document: page.document, localStorage: st.api, Date: FakeDate, JSON, Object, String, isNaN });
   vm.runInContext(read("hook/lesson-data.js"), ctx);
   vm.runInContext(read("lesson.js"), ctx);
-  ctx.runLesson(ctx.LESSON);
-  const L = ctx.LESSON;
+  const L = opts.lesson || ctx.LESSON;
+  ctx.runLesson(L);
   const choice = (itemId, c) => ({
     closest: (sel) => (sel === "button" ? choice(itemId, c) : sel === ".item" ? { getAttribute: () => itemId } : null),
     hasAttribute: () => false, getAttribute: (a) => (a === "data-choice" ? c : null),
@@ -146,7 +146,10 @@ function bootLesson(opts = {}) {
   return Object.assign(page, {
     L, els, ls: st.ls,
     lang: (l) => page.docClick(page.buttons.find((b) => b.getAttribute("data-lang") === l)),
+    clock: (iso) => { now = iso; },
     choose: (itemId, c) => page.docClick(choice(itemId, c)),
+    missOne: () => L.items.forEach((it, i) => page.docClick(choice(it.id, i ? it.answer : L.choices.find((c) => c !== it.answer)))),
+    retry: () => { const b = { hasAttribute: () => false, classList: { contains: (x) => x === "retry" } }; b.closest = () => b; page.docClick(b); },
     passAll: () => L.items.forEach((it) => page.docClick(choice(it.id, it.answer))),
     saved: () => JSON.parse(st.ls.get(KEY) || "null"),
   });
@@ -266,7 +269,9 @@ function sandbox(...dirs) {
 process.on("exit", () => tmpDirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 function run(dir, args, env) {
   const r = spawnSync(process.execPath, args, { cwd: dir, encoding: "utf8", timeout: 60000, env: Object.assign({}, process.env, env) });
-  return { status: r.status, out: r.stdout + r.stderr };
+  // name a timeout or spawn failure, so it cannot pass for a wrong result
+  const died = r.error || r.signal ? "\n[child did not finish: " + (r.error ? r.error.message : "killed by " + r.signal) + "]" : "";
+  return { status: r.status, out: r.stdout + r.stderr + died };
 }
 
 /* tests/live.check.js against a small site/ and a stubbed fetch (no network).
@@ -287,8 +292,9 @@ function liveCheck(faults = {}, origins = ["https://a.test"]) {
     live[LIVE_URLS[f]] = Buffer.from(body).toString("base64");
   }
   fs.writeFileSync(path.join(dir, "stub.js"), "const live = " + JSON.stringify(live) + ", faults = " + JSON.stringify(faults) + ";\n" +
-    "globalThis.fetch = async (url) => {\n" +
+    "globalThis.fetch = async (url, opt) => {\n" +
     "  console.log('REQ ' + url);\n" +
+    "  if (new Headers(opt && opt.headers).get('cache-control') !== 'no-cache') console.log('CACHEABLE ' + url);\n" +
     "  const f = faults[url] || {}, p = new URL(url).pathname;\n" +
     "  if (f.throws) throw new Error(f.throws);\n" +
     "  const body = f.body !== undefined ? Buffer.from(f.body) : Buffer.from(f.missing || !(p in live) ? live['/'] : live[p], 'base64');\n" +
@@ -303,6 +309,7 @@ test("live check: green only after asking for every file, at its Pages URL, on e
   assert.strictEqual(r.status, 0, r.out);
   assert.deepStrictEqual(r.asked, ["https://a.test", "https://b.test"].flatMap((o) => Object.values(LIVE_URLS).map((u) => o + u)).sort());
   assert.ok(r.out.includes("live ok · 10 files match GitHub"), r.out);
+  assert.ok(!r.out.includes("CACHEABLE"), "a cached copy could pass for the live file:\n" + r.out);
 });
 test("live check: with no arguments it checks both production hostnames", () => {
   const r = liveCheck({}, []);
@@ -495,6 +502,143 @@ test("CI runs every tests/*.test.js before it deploys", () => {
   assert.ok(deploy > 0, "no deploy step");
   const gate = yml.slice(0, deploy).split("\n").map((l) => l.trim());
   for (const f of fs.readdirSync(__dirname).filter((n) => n.endsWith(".test.js"))) assert.ok(gate.includes("node tests/" + f), f + " is not in the deploy gate");
+});
+
+/* ---------- 7. gaps found by seeding faults into the product (2026-12-29): each test below fails on at least one
+ * fault that every earlier test let through ---------- */
+const ALL_HTML = fs.readdirSync(SITE, { recursive: true }).map(String).filter((f) => f.endsWith(".html"));
+const PUBLIC = ALL_HTML.filter((f) => path.basename(f) !== "404.html"); // an error page is not in the sitemap or the search index
+const LADDER = require(path.join(SITE, "lesson.js")).LADDER_DAYS;
+
+test("runner: each lesson keeps its own review schedule", () => {
+  const due = JSON.stringify({ step: 0, passed: "2026-12-07", due: "2026-12-08" });
+  const p = bootLesson({ lesson: Object.assign({}, hook, { id: "loop" }), storage: { [KEY]: due } });
+  assert.strictEqual(p.els.review.hidden, true, "another lesson's review shows on this page");
+  p.passAll();
+  assert.strictEqual(p.ls.get(KEY), due, "passing one lesson changed another lesson's schedule");
+  assert.strictEqual(JSON.parse(p.ls.get("openai-review-loop")).step, 0);
+});
+test("runner: failing a due review keeps the schedule; Try again returns to the questions and a pass then climbs", () => {
+  const saved = { step: 1, passed: "2026-12-05", due: "2026-12-08" };
+  const p = bootLesson({ storage: { [KEY]: JSON.stringify(saved) } });
+  p.missOne();
+  assert.deepStrictEqual(p.saved(), saved);
+  p.retry();
+  assert.strictEqual(p.els.exercise.scrolled, 1, "the learner is left below the questions");
+  p.passAll();
+  assert.deepStrictEqual(p.saved(), { step: 2, passed: "2026-12-08", due: "2026-12-15" });
+});
+test("runner: choice labels and verdicts are escaped, ampersand included", () => {
+  const L = JSON.parse(JSON.stringify(hook));
+  L.strings.en.choice_hook = "<i>R&D</i>"; L.strings.en.right = "<i>Q&A</i>";
+  const p = bootLesson({ lesson: L }), it = L.items.find((i) => i.answer === "hook");
+  p.choose(it.id, "hook");
+  const html = p.els.exercise.innerHTML;
+  assert.ok(!html.includes("<i>"), "raw markup reached the page");
+  assert.ok(html.includes("&lt;i&gt;R&amp;D&lt;/i&gt;") && html.includes("&lt;i&gt;Q&amp;A&lt;/i&gt;"), "text was changed, not escaped");
+});
+knownBug("runner: switching language the day after a pass must not climb the ladder without a review", () => {
+  const p = bootLesson({ now: "2026-12-08T10:00:00Z" });
+  p.passAll();
+  const saved = p.saved();
+  p.clock("2026-12-09T10:00:00Z"); // the tab stayed open overnight
+  p.lang("zh");                    // renderResult re-runs afterPass, and the review is due by now
+  assert.deepStrictEqual(p.saved(), saved, "no question was answered, yet the saved review is now " + JSON.stringify(p.saved()));
+});
+
+test("every page on disk is in the sitemap and carries the stamped chrome", () => {
+  const pages = JSON.parse(fs.readFileSync(path.join(ROOT, "tools", "chrome.js"), "utf8").match(/const PAGES = (\[[^\]]*\]);/)[1]);
+  assert.ok(PUBLIC.length >= 2, PUBLIC.join());
+  for (const f of PUBLIC) {
+    const url = ORIGIN + "/" + f.split(path.sep).join("/").replace(/(^|\/)index\.html$/, "$1").replace(/\.html$/, "");
+    assert.ok(read("sitemap.xml").includes("<loc>" + url + "</loc>"), url + " is not in sitemap.xml");
+    assert.ok(pages.includes("site/" + f), f + " is not in PAGES of tools/chrome.js, so nothing checks its header and footer");
+  }
+});
+test("search engines may index every page", () => {
+  assert.ok(!/^\s*Disallow:\s*\/\s*$/im.test(read("robots.txt")), "robots.txt blocks the whole site");
+  for (const f of PUBLIC) assert.ok(!/<meta[^>]*name="(robots|googlebot)"[^>]*noindex/i.test(read(f)), f + " is noindex");
+});
+test("social preview images are files this site serves", () => {
+  for (const f of PUBLIC) for (const attr of ['property="og:image"', 'name="twitter:image"']) {
+    const m = read(f).match(new RegExp("<meta " + attr + ' content="([^"]+)"'));
+    assert.ok(m, f + " has no " + attr);
+    assert.ok(m[1].startsWith(ORIGIN + "/") && fs.existsSync(path.join(SITE, m[1].slice(ORIGIN.length))), f + ": " + m[1] + " does not exist");
+  }
+});
+test("zero trackers: pages, scripts and styles load and send nothing off-site", () => {
+  const files = [...PUBLIC, ...fs.readdirSync(SITE, { recursive: true }).map(String).filter((f) => /\.(js|css)$/.test(f))];
+  for (const f of files) {
+    const text = read(f);
+    // <a href> to another site is fine; anything the browser fetches by itself is not
+    for (const [tag] of text.matchAll(/<(?:script|img|iframe|video|audio|source|embed|object|form)\b[^>]*>/gi))
+      assert.ok(!/(?:src|srcset|data|action|poster)="\s*(?:https?:)?\/\//i.test(tag), f + ": " + tag);
+    for (const [tag] of text.matchAll(/<link\b[^>]*>/gi))
+      if (!/rel="canonical"/.test(tag)) assert.ok(!/href="(?:https?:)?\/\//i.test(tag), f + ": " + tag);
+    const call = text.match(/@import|url\(\s*["']?(?:https?:)?\/\/|\bfetch\s*\(|sendBeacon|XMLHttpRequest|new\s+(?:Image|WebSocket|EventSource)\b/);
+    assert.ok(!call, f + " can reach another server: " + (call && call[0]));
+  }
+});
+test("every page: phone viewport with zoom allowed, unique ids, and id references that resolve", () => {
+  for (const f of PUBLIC) {
+    const html = read(f), vp = (html.match(/<meta name="viewport" content="([^"]*)"/) || [])[1] || "";
+    assert.ok(vp.includes("width=device-width"), f + " has no phone viewport");
+    assert.ok(!/user-scalable\s*=\s*(no|0)|maximum-scale/i.test(vp), f + " blocks zoom");
+    assert.match(html, /<html lang="en">/, f);
+    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepStrictEqual(ids.filter((x, i) => ids.indexOf(x) !== i), [], f + " repeats an id");
+    const refs = [...html.matchAll(/(?:href="#|aria-(?:labelledby|describedby|controls)="|\sfor=")([^"]+)"/g)].flatMap((m) => m[1].split(/\s+/));
+    for (const r of refs) assert.ok(ids.includes(r), f + " points at #" + r + ", which does not exist");
+  }
+});
+test("hook page: result and review start hidden, stay hideable, are announced; no-JS readers are told", () => {
+  for (const id of ["result", "review"]) {
+    const tag = (HOOK_HTML.match(new RegExp("<\\w+[^>]*\\sid=\"" + id + "\"[^>]*>")) || [""])[0];
+    assert.match(tag, /\shidden[\s>]/, id + " shows as an empty box until JS runs");
+    assert.match(tag, /role="status"/, id + " is not announced to screen readers");
+    // an author `display` beats the browser's [hidden]{display:none}
+    for (const [, body] of HOOK_HTML.matchAll(new RegExp("\\." + id + "\\s*\\{([^}]*)\\}", "g")))
+      assert.ok(!/(^|;)\s*display\s*:/.test(body), "." + id + " sets display, so hidden no longer hides it");
+  }
+  assert.match(HOOK_HTML, /<div id="exercise"><noscript>[\s\S]*?JavaScript[\s\S]*?<\/noscript>/);
+});
+test("every CSS variable a page uses is defined on that page", () => {
+  for (const f of PUBLIC) {
+    const css = read(f) + read("chrome.css"), defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+    for (const [, v] of css.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(defined.has(v), f + " uses undefined " + v);
+  }
+});
+test("copy tells the truth: ladder days and number of questions match the engine and the lesson", () => {
+  const want = LADDER.map((d) => "+" + d).join(" ");
+  const texts = { landing: I18N, lesson: hook.strings };
+  let ladders = 0;
+  for (const [where, s] of Object.entries(texts)) for (const l of ["en", "zh"]) for (const [k, v] of Object.entries(s[l])) {
+    const days = v.match(/\+\d+/g);
+    if (days) { ladders++; assert.strictEqual(days.join(" "), want, where + " " + l + "." + k); }
+  }
+  assert.strictEqual(ladders, 4, "ladder copy moved: expected landing `lesson` and lesson `scheduled`, each in EN and 繁中");
+  const n = hook.items.length, en = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"][n], zh = " 一二三四五六七八九十"[n];
+  assert.ok(hook.strings.en.exSub.toLowerCase().startsWith(en + " "), "EN intro does not say " + en);
+  assert.ok(hook.strings.zh.exSub.startsWith(zh + "個"), "繁中 intro does not say " + zh);
+  assert.ok(I18N.en.lesson.includes(en + "-question") && I18N.zh.lesson.includes(zh + "題"), "landing promises another number of questions");
+  assert.ok(HOOK_HTML.match(/<meta name="description" content="([^"]*)"/)[1].includes(en + "-question"), "meta description");
+});
+test("strings: only balanced <strong> markup, and 繁中 is really Chinese", () => {
+  const sameInBoth = new Set(["hookPill", "choice_hook", "back", "score"]); // "Hook", the product name and bare numbers
+  for (const s of [I18N, hook.strings]) {
+    for (const l of ["en", "zh"]) for (const [k, v] of Object.entries(s[l]))
+      assert.ok(!/[<>]/.test(v.replace(/<strong>[^<>]*<\/strong>/g, "")), l + "." + k + " has stray or unclosed markup");
+    for (const [k, v] of Object.entries(s.zh)) if (!sameInBoth.has(k)) assert.match(v, /[\u4e00-\u9fff]/, "zh." + k + " is not translated");
+  }
+  for (const it of hook.items) for (const k of ["q", "why"]) assert.match(it.zh[k], /[\u4e00-\u9fff]/, it.id + " zh." + k);
+});
+test("CI: no step of either workflow may fail quietly, and both check production every day", () => {
+  for (const [f, cmd] of [["deploy.yml", "node tests/live.check.js"], ["smoke.yml", "python3 .smoke/check-site.py"]]) {
+    const yml = fs.readFileSync(path.join(ROOT, ".github", "workflows", f), "utf8").replace(/^\s*#.*$/gm, "");
+    assert.ok(!/continue-on-error|\|\|\s*(true|:)/.test(yml), f + " swallows a failure");
+    assert.match(yml, /^ {2}schedule:\n {4}- cron: '\d+ \d+ \* \* \*'$/m, f + " has no daily run");
+    assert.ok(yml.includes(cmd), f + " no longer runs " + cmd);
+  }
 });
 
 console.log("\n" + (failed ? failed + " FAILED" : "all coverage tests ok") + (known ? " · " + known + " known bug(s)" : ""));
