@@ -5,7 +5,7 @@
  *    finished ladder on load, final rung, corrupt saved state, practice pass
  *  - string placeholders vs the params the runner supplies
  *  - static seams: JSON-LD, web manifest icons, sitemap → files
- * Added 2026-12-21: the deploy gate (tests/live.check.js) and both generators (tools/) go red when they should.
+ * Added 2026-12-21: the deploy gate (tests/live.check.js) and both generators (tools/) go red when they should; 2026-12-29: seeded faults (7), smoke monitor (8, needs python3).
  * Run: node tests/coverage.test.js   (exit 1 on any failure; KNOWN-BUG does not fail) */
 "use strict";
 const fs = require("fs");
@@ -639,6 +639,84 @@ test("CI: no step of either workflow may fail quietly, and both check production
     assert.match(yml, /^ {2}schedule:\n {4}- cron: '\d+ \d+ \* \* \*'$/m, f + " has no daily run");
     assert.ok(yml.includes(cmd), f + " no longer runs " + cmd);
   }
+});
+
+/* ---------- 8. the health gates themselves, and faults the 2026-12-29 seeding let through ---------- */
+/* .smoke/check-site.py is the daily monitor of the landing. Raw HTML renderer, so the result does not depend on Chrome. */
+function smoke(args, edit) {
+  const dir = sandbox(".smoke", "site");
+  if (edit) edit(path.join(dir, "site"));
+  const r = spawnSync("python3", [path.join(dir, ".smoke", "check-site.py"), "--json", ...args], {
+    encoding: "utf8", timeout: 60000, env: Object.assign({}, process.env, { CHECK_SITE_CHROME: "none" }) });
+  assert.ok(!r.error && !r.signal, "python3 did not finish: " + (r.error || r.signal));
+  const checks = r.stdout ? JSON.parse(r.stdout).targets.flatMap((t) => t.checks) : [];
+  return { status: r.status, red: checks.filter((c) => !c.pass).map((c) => c.check).sort(), ran: checks.length, out: r.stdout + r.stderr };
+}
+const editFile = (f, fn) => (site) => {
+  const p = path.join(site, f), was = fs.readFileSync(p, "utf8"), now = fn(was);
+  assert.notStrictEqual(now, was, "the fault did not apply to " + f);
+  fs.writeFileSync(p, now);
+};
+test("smoke monitor: green on this site, red on exactly the check each fault breaks", () => {
+  const clean = smoke(["--no-live"]);
+  assert.strictEqual(clean.status, 0, clean.out);
+  assert.strictEqual(clean.ran, 7, clean.out);
+  const png = (name) => (site) => fs.copyFileSync(path.join(site, "icon-512.png"), path.join(site, name));
+  for (const [want, edit] of [
+    ["goal", editFile("index.html", (h) => h.replace(/end goal/gi, "aim"))],
+    ["roadmap", editFile("index.html", (h) => h.replace(/roadmap/gi, "plan"))],
+    ["lang", editFile("index.html", (h) => h.replace(/<button type="button" data-lang="zh"[^>]*>繁中<\/button>/, ""))],
+    ["og", editFile("index.html", (h) => h.replace(/<meta property="og:image" [^>]*>/, ""))],
+    ["og", png("og.png")], // right name, wrong size
+    ["assets", (site) => fs.rmSync(path.join(site, "chrome.css"))],
+    ["text", editFile("index.html", (h) => h.replace(/<main>[\s\S]*<\/main>/, "<main>End goal. Roadmap.</main>"))],
+  ]) {
+    const r = smoke(["--no-live"], edit);
+    assert.strictEqual(r.status, 1, want + ": exit " + r.status + "\n" + r.out);
+    assert.deepStrictEqual(r.red, [want], r.out);
+  }
+});
+test("smoke monitor: a landing it cannot load, on disk or live, is red (exit 2), not skipped", () => {
+  const gone = smoke(["--no-live"], (site) => fs.rmSync(path.join(site, "index.html")));
+  assert.strictEqual(gone.status, 2, gone.out);
+  assert.deepStrictEqual(gone.red, ["load"], gone.out);
+  const down = smoke(["--live", "http://127.0.0.1:1/"]); // nothing listens on port 1
+  assert.strictEqual(down.status, 2, down.out);
+  assert.deepStrictEqual(down.red, ["load"], down.out);
+});
+test("live check follows redirects, so a moved page is compared by its final content", () => {
+  // the stub in liveCheck() cannot redirect, so read the option the real script passes to fetch
+  const src = fs.readFileSync(path.join(__dirname, "live.check.js"), "utf8");
+  assert.match(src, /redirect:\s*"follow"/);
+});
+knownBug("unknown paths answer 404: Cloudflare Pages needs site/404.html, else it serves the home page with 200", () => {
+  assert.ok(fs.existsSync(path.join(SITE, "404.html")), "no site/404.html (fix parked on origin/dawn-404)");
+});
+test("runner: Try again is a plain button; every question is a fieldset named by its legend", () => {
+  const p = bootLesson();
+  p.missOne();
+  assert.match(p.els.result.innerHTML, /<button type="button" class="btn retry">/);
+  const items = p.els.exercise.innerHTML.match(/<fieldset class="item"[^>]*><legend>/g) || [];
+  assert.strictEqual(items.length, hook.items.length, "a question lost its accessible name");
+});
+test("runner: clicking the language already in use keeps answers, result and saved review", () => {
+  const p = bootLesson();
+  p.passAll();
+  const before = [p.els.exercise.innerHTML, p.els.result.innerHTML, JSON.stringify(p.saved())];
+  p.lang("en");
+  assert.deepStrictEqual([p.els.exercise.innerHTML, p.els.result.innerHTML, JSON.stringify(p.saved())], before);
+});
+test("hook page: right and wrong verdicts have different colours", () => {
+  const rule = (c) => (HOOK_HTML.match(new RegExp("\\.why\\." + c + " strong\\{color:([^;}]+)")) || [])[1];
+  assert.ok(rule("ok") && rule("no"), "a verdict has no colour rule");
+  assert.notStrictEqual(rule("ok"), rule("no"));
+});
+test("hook page: every source link is https and cited in the JSON-LD, which says the lesson is free", () => {
+  const ld = JSON.parse(HOOK_HTML.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+  assert.strictEqual(ld.isAccessibleForFree, true);
+  assert.deepStrictEqual(HOOK_HTML.match(/(?:href|src)="http:[^"]*"/g), null);
+  assert.ok(ld.citation.length >= 2, "citations missing");
+  for (const c of ld.citation) assert.ok(HOOK_HTML.includes('<a href="' + c + '"'), c + " is cited but not linked");
 });
 
 console.log("\n" + (failed ? failed + " FAILED" : "all coverage tests ok") + (known ? " · " + known + " known bug(s)" : ""));
