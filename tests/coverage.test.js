@@ -5,11 +5,15 @@
  *    finished ladder on load, final rung, corrupt saved state, practice pass
  *  - string placeholders vs the params the runner supplies
  *  - static seams: JSON-LD, web manifest icons, sitemap → files
+ * Added 2026-12-21: the deploy gate (tests/live.check.js) and both generators (tools/) go red when they should.
  * Run: node tests/coverage.test.js   (exit 1 on any failure; KNOWN-BUG does not fail) */
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 const vm = require("vm");
+const zlib = require("zlib");
+const { spawnSync } = require("child_process");
 const assert = require("assert");
 
 const SITE = path.join(__dirname, "..", "site");
@@ -126,6 +130,7 @@ function bootLesson(opts = {}) {
   const els = { exercise: el(), result: el(), review: el() };
   page.document.getElementById = (id) => els[id];
   const st = fakeStorage(opts.storage, false);
+  if (opts.fullStorage) st.api.setItem = () => { throw new Error("QuotaExceededError"); };
   const now = opts.now || "2026-12-08T10:00:00Z";
   class FakeDate extends Date { constructor(...a) { a.length ? super(...a) : super(now); } }
   const ctx = vm.createContext({ document: page.document, localStorage: st.api, Date: FakeDate, JSON, Object, String, isNaN });
@@ -141,6 +146,7 @@ function bootLesson(opts = {}) {
   return Object.assign(page, {
     L, els, ls: st.ls,
     lang: (l) => page.docClick(page.buttons.find((b) => b.getAttribute("data-lang") === l)),
+    choose: (itemId, c) => page.docClick(choice(itemId, c)),
     passAll: () => L.items.forEach((it) => page.docClick(choice(it.id, it.answer))),
     saved: () => JSON.parse(st.ls.get(KEY) || "null"),
   });
@@ -245,6 +251,250 @@ test("every sitemap URL is on the canonical origin and maps to a file", () => {
     const p = u.slice(ORIGIN.length);
     assert.ok(fs.existsSync(path.join(SITE, p.endsWith("/") ? p + "index.html" : p)), "no file for " + u);
   }
+});
+
+/* ---------- 5. deploy gate + generators: they must go red when something is wrong ----------
+ * Each script runs as a child process inside a throwaway copy, never on the real site/. */
+const ROOT = path.join(__dirname, "..");
+const tmpDirs = [];
+function sandbox(...dirs) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-cov-"));
+  tmpDirs.push(dir);
+  for (const d of dirs) fs.cpSync(path.join(ROOT, d), path.join(dir, d), { recursive: true });
+  return dir;
+}
+process.on("exit", () => tmpDirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+function run(dir, args, env) {
+  const r = spawnSync(process.execPath, args, { cwd: dir, encoding: "utf8", timeout: 60000, env: Object.assign({}, process.env, env) });
+  return { status: r.status, out: r.stdout + r.stderr };
+}
+
+/* tests/live.check.js against a small site/ and a stubbed fetch (no network).
+ * Unknown paths answer 200 + the home page, as Pages does when a site has no 404.html. */
+const LIVE_FILES = {
+  "index.html": "<h1>home</h1>", "hook/index.html": "<h1>hook</h1>", "about.html": "<h1>about</h1>",
+  "app.js": "run()", "pic.png": Buffer.from([137, 80, 0, 255, 254, 10]),
+};
+const LIVE_URLS = { "index.html": "/", "hook/index.html": "/hook/", "about.html": "/about", "app.js": "/app.js", "pic.png": "/pic.png" };
+function liveCheck(faults = {}, origins = ["https://a.test"]) {
+  const dir = sandbox();
+  fs.mkdirSync(path.join(dir, "tests"));
+  fs.copyFileSync(path.join(ROOT, "tests", "live.check.js"), path.join(dir, "tests", "live.check.js"));
+  const live = {};
+  for (const [f, body] of Object.entries(LIVE_FILES)) {
+    fs.mkdirSync(path.dirname(path.join(dir, "site", f)), { recursive: true });
+    fs.writeFileSync(path.join(dir, "site", f), body);
+    live[LIVE_URLS[f]] = Buffer.from(body).toString("base64");
+  }
+  fs.writeFileSync(path.join(dir, "stub.js"), "const live = " + JSON.stringify(live) + ", faults = " + JSON.stringify(faults) + ";\n" +
+    "globalThis.fetch = async (url) => {\n" +
+    "  console.log('REQ ' + url);\n" +
+    "  const f = faults[url] || {}, p = new URL(url).pathname;\n" +
+    "  if (f.throws) throw new Error(f.throws);\n" +
+    "  const body = f.body !== undefined ? Buffer.from(f.body) : Buffer.from(f.missing || !(p in live) ? live['/'] : live[p], 'base64');\n" +
+    "  return new Response(body, { status: f.status || 200 });\n" +
+    "};\n");
+  const r = run(dir, ["--require", path.join(dir, "stub.js"), path.join(dir, "tests", "live.check.js"), ...origins]);
+  r.asked = [...r.out.matchAll(/^REQ (.*)$/gm)].map((m) => m[1]).sort();
+  return r;
+}
+test("live check: green only after asking for every file, at its Pages URL, on every origin", () => {
+  const r = liveCheck({}, ["https://a.test/", "https://b.test"]);
+  assert.strictEqual(r.status, 0, r.out);
+  assert.deepStrictEqual(r.asked, ["https://a.test", "https://b.test"].flatMap((o) => Object.values(LIVE_URLS).map((u) => o + u)).sort());
+  assert.ok(r.out.includes("live ok · 10 files match GitHub"), r.out);
+});
+test("live check: with no arguments it checks both production hostnames", () => {
+  const r = liveCheck({}, []);
+  assert.strictEqual(r.status, 0, r.out);
+  assert.deepStrictEqual([...new Set(r.asked.map((u) => new URL(u).origin))], ["https://openai.dawnstudio.app", "https://openllm.dawnstudio.app"]);
+});
+test("live check: red on stale content, a missing file served as the home page, a non-200, or a dead host", () => {
+  const url = "https://b.test/app.js";
+  const cases = {
+    stale: { body: "old()" }, "missing → home page": { missing: true },
+    "right bytes but HTTP 500": { status: 500 }, "network error": { throws: "ECONNREFUSED" },
+  };
+  for (const [name, fault] of Object.entries(cases)) {
+    const r = liveCheck({ [url]: fault }, ["https://a.test", "https://b.test"]);
+    assert.strictEqual(r.status, 1, name + " passed the gate:\n" + r.out);
+    assert.ok(r.out.includes(fault.throws ? "FAIL ECONNREFUSED" : "FAIL " + url), name + ":\n" + r.out);
+    assert.ok(!r.out.includes("live ok"), name);
+  }
+});
+
+test("chrome tool: --check goes red on drift, a missing part and a duplicate, and writes nothing", () => {
+  const page = "site/hook/index.html", clean = fs.readFileSync(path.join(ROOT, page), "utf8");
+  const footer = clean.match(/<footer>[\s\S]*?<\/footer>/)[0];
+  const cases = {
+    "DRIFT footer": clean.replace(footer, () => footer.replace("</footer>", "<p>hand edit</p></footer>")),
+    "MISSING footer": clean.replace(footer, ""),
+    "DUPLICATE footer": clean.replace(footer, () => footer + footer),
+  };
+  const dir = sandbox("tools", "chrome", "site");
+  assert.strictEqual(run(dir, ["tools/chrome.js", "--check"]).status, 0);
+  for (const [want, html] of Object.entries(cases)) {
+    fs.writeFileSync(path.join(dir, page), html);
+    const r = run(dir, ["tools/chrome.js", "--check"]);
+    assert.strictEqual(r.status, 1, want + ":\n" + r.out);
+    assert.ok(r.out.includes(want + " in " + page), r.out);
+    assert.strictEqual(fs.readFileSync(path.join(dir, page), "utf8"), html, "--check rewrote the page");
+  }
+});
+test("chrome tool: a fragment edit reaches every page literally and touches nothing else", () => {
+  const dir = sandbox("tools", "chrome", "site"), pages = ["site/index.html", "site/hook/index.html"];
+  const get = (p) => fs.readFileSync(path.join(dir, p), "utf8");
+  const before = pages.map(get);
+  // $& and $1 are special in String.replace: the text must arrive as typed
+  const frag = get("chrome/footer.html").trim().replace("</footer>", () => "<p>US$1 $& more</p></footer>");
+  fs.writeFileSync(path.join(dir, "chrome/footer.html"), frag + "\n");
+  assert.strictEqual(run(dir, ["tools/chrome.js", "--check"]).status, 1);
+  const r = run(dir, ["tools/chrome.js"]);
+  assert.strictEqual(r.status, 0, r.out);
+  const rest = (html) => html.replace(/<footer>[\s\S]*?<\/footer>/, "");
+  pages.forEach((p, i) => {
+    assert.ok(get(p).includes(frag), p + " did not get the new footer");
+    assert.strictEqual(rest(get(p)), rest(before[i]), p + " changed outside the footer");
+  });
+  assert.strictEqual(run(dir, ["tools/chrome.js", "--check"]).status, 0);
+});
+
+/* Reads what tools/icons.js writes (RGB, filter 0 on every row), independently of its own decoder. */
+function pngPixels(file) {
+  const b = fs.readFileSync(file), size = b.readUInt32BE(16), idat = [];
+  for (let p = 8; p < b.length; p += 12 + b.readUInt32BE(p)) if (b.toString("ascii", p + 4, p + 8) === "IDAT") idat.push(b.subarray(p + 8, p + 8 + b.readUInt32BE(p)));
+  const raw = zlib.inflateSync(Buffer.concat(idat)), row = size * 3 + 1;
+  assert.strictEqual(raw.length, size * row, file + " is not 8-bit RGB");
+  for (let y = 0; y < size; y++) assert.strictEqual(raw[y * row], 0, file + " uses a PNG row filter");
+  return { b, size, raw, at: (x, y) => [0, 1, 2].map((k) => raw[y * row + 1 + x * 3 + k]) };
+}
+test("maskable icons: all artwork is inside the safe-zone circle (radius 40%)", () => {
+  for (const f of ["icon-maskable-512.png", "icon-maskable-192.png"]) {
+    const { size, at } = pngPixels(path.join(SITE, f)), bg = at(0, 0);
+    let art = 0, far = 0;
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      if (!at(x, y).some((v, k) => Math.abs(v - bg[k]) > 24)) continue;
+      art++; far = Math.max(far, Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / size);
+    }
+    assert.ok(art > size * size * 0.02, f + " looks empty");
+    assert.ok(far <= 0.4, f + " artwork reaches " + (far * 100).toFixed(1) + "% from the centre");
+  }
+});
+test("icon tool: --check ignores recompression but goes red on wrong pixels, wrong size or a missing icon; a rerun repairs", () => {
+  const dir = sandbox("tools", "site"), at = (f) => path.join(dir, "site", f);
+  const check = () => run(dir, ["tools/icons.js", "--check"]);
+  // same pixels, different compressed bytes (what another Node/zlib build produces); CRCs left 0, the tool does not read them
+  const { b, raw } = pngPixels(at("icon-192.png"));
+  const chunk = (type, data) => { const h = Buffer.alloc(8); h.writeUInt32BE(data.length); h.write(type, 4, "ascii"); const c = Buffer.concat([h, data, Buffer.alloc(4)]); return c; };
+  const again = Buffer.concat([b.subarray(0, 33), chunk("IDAT", zlib.deflateSync(raw, { level: 0 })), chunk("IEND", Buffer.alloc(0))]);
+  assert.ok(!again.equals(b));
+  fs.writeFileSync(at("icon-192.png"), again);
+  let r = check();
+  assert.strictEqual(r.status, 0, "recompressed icon reported as drift:\n" + r.out);
+  fs.copyFileSync(at("icon-512.png"), at("icon-maskable-512.png"));  // right size, wrong artwork scale
+  fs.copyFileSync(at("icon-512.png"), at("icon-192.png"));           // wrong size
+  fs.rmSync(at("apple-touch-icon.png"));                             // missing
+  r = check();
+  assert.strictEqual(r.status, 1, r.out);
+  assert.deepStrictEqual([...r.out.matchAll(/^DRIFT site\/(.*)$/gm)].map((m) => m[1]).sort(), ["apple-touch-icon.png", "icon-192.png", "icon-maskable-512.png"]);
+  assert.strictEqual(run(dir, ["tools/icons.js"]).status, 0);
+  r = check();
+  assert.strictEqual(r.status, 0, r.out);
+});
+
+/* ---------- 6. what a learner sees when the page wiring, the saved state or the copy is off ---------- */
+test("hook page: its own script tags, in order, boot the lesson into elements that exist", () => {
+  const ids = new Set([...HOOK_HTML.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+  const page = fakePage(HOOK_HTML), els = {};
+  page.document.getElementById = (id) => (ids.has(id) ? (els[id] = els[id] || { innerHTML: "", textContent: "", hidden: false }) : null);
+  const ctx = vm.createContext({ document: page.document, localStorage: fakeStorage().api });
+  ctx.window = ctx;
+  const tags = [...HOOK_HTML.matchAll(/<script(?![^>]*ld\+json)([^>]*)>([\s\S]*?)<\/script>/g)];
+  assert.ok(tags.length, "no scripts on the page");
+  for (const [, attrs, inline] of tags) {
+    const src = attrs.match(/src="([^"]+)"/);
+    vm.runInContext(src ? read(src[1].slice(1)) : inline, ctx);
+  }
+  assert.strictEqual((els.exercise.innerHTML.match(/<fieldset/g) || []).length, hook.items.length);
+});
+test("landing: the HTML served before JS (crawlers, no-JS readers) says what the EN strings say", () => {
+  const flat = (t) => t.replace(/\s+/g, " ").trim();
+  const seen = [...LANDING.matchAll(/<(\w+)[^>]*data-i18n="([^"]+)"[^>]*>([\s\S]*?)<\/\1>/g)];
+  assert.strictEqual(seen.length, (LANDING.match(/data-i18n="/g) || []).length, "some data-i18n elements were not compared");
+  // hall: the shared chrome fragment ships it empty and each page's strings fill it
+  for (const [, , key, html] of seen) if (key !== "hall") assert.strictEqual(flat(html), flat(I18N.en[key]), key);
+});
+test("hook page: every text block has a no-JS fallback", () => {
+  for (const [, , key, html] of HOOK_HTML.matchAll(/<(\w+)[^>]*data-i18n="([^"]+)"[^>]*>([\s\S]*?)<\/\1>/g))
+    if (key !== "hall") assert.ok(html.trim(), key + " is empty until JS runs");
+});
+test("runner: answering marks only that item: choice pressed, its buttons disabled, the right verdict", () => {
+  const p = bootLesson(), [a, b] = p.L.items, wrong = p.L.choices.find((c) => c !== b.answer);
+  p.choose(a.id, a.answer); p.choose(b.id, wrong);
+  const boxes = p.els.exercise.innerHTML.split("<fieldset").slice(1);
+  const state = (h) => ({
+    pressed: [...h.matchAll(/data-choice="(\w+)" aria-pressed="true"/g)].map((m) => m[1]),
+    disabled: (h.match(/ disabled>/g) || []).length, verdict: (h.match(/class="why (\w+)"/) || [])[1],
+  });
+  assert.deepStrictEqual(state(boxes[0]), { pressed: [a.answer], disabled: p.L.choices.length, verdict: "ok" });
+  assert.deepStrictEqual(state(boxes[1]), { pressed: [wrong], disabled: p.L.choices.length, verdict: "no" });
+  for (const h of boxes.slice(2)) assert.deepStrictEqual(state(h), { pressed: [], disabled: 0, verdict: undefined });
+});
+test("runner: switching language mid-exercise keeps the answers given, translated", () => {
+  const p = bootLesson(), it = p.L.items[0];
+  p.choose(it.id, it.answer);
+  p.lang("zh");
+  assert.strictEqual((p.els.exercise.innerHTML.match(/class="why /g) || []).length, 1);
+  assert.ok(p.els.exercise.innerHTML.includes(hook.strings.zh.right));
+  assert.strictEqual(p.els.result.hidden, true);
+});
+test("runner: a click outside any button changes nothing", () => {
+  const p = bootLesson(), before = p.els.exercise.innerHTML;
+  p.docClick({}); // a target with no closest(), e.g. the document
+  p.docClick({ closest: () => null });
+  assert.strictEqual(p.els.exercise.innerHTML, before);
+  assert.strictEqual(p.ls.size, 0);
+});
+knownBug("runner: when the review cannot be saved (storage full), it must not promise a review date", () => {
+  const p = bootLesson({ fullStorage: true });
+  p.passAll();
+  assert.strictEqual(p.saved(), null, "precondition: nothing saved");
+  assert.ok(!p.els.result.innerHTML.includes("2026-12-09"), "page says a review is scheduled for 2026-12-09, but nothing was saved");
+});
+knownBug("runner: saved state with a due date but no step still shows the result", () => {
+  const p = bootLesson({ storage: { [KEY]: JSON.stringify({ due: "2026-12-08" }) } });
+  p.passAll(); // throws RangeError on the last answer, before the result is written
+  assert.ok(p.els.result.innerHTML.includes(hook.strings.en.passed));
+});
+test("platform-stores.json declares exactly the localStorage keys the site writes", () => {
+  const declared = JSON.parse(fs.readFileSync(path.join(ROOT, "platform-stores.json"), "utf8")).stores
+    .filter((x) => x.kind === "localStorage").map((x) => x.name);
+  const landing = bootLanding(), lesson = bootLesson();
+  landing.click("zh"); lesson.lang("zh"); lesson.passAll();
+  const written = [...new Set([...landing.ls.keys(), ...lesson.ls.keys()])];
+  const covers = (name, key) => (name.endsWith("*") ? key.startsWith(name.slice(0, -1)) : key === name);
+  for (const k of written) assert.ok(declared.some((n) => covers(n, k)), k + " is written but not declared");
+  for (const n of declared) assert.ok(written.some((k) => covers(n, k)), n + " is declared but never written");
+});
+test("CI: a branch push deploys as that branch, never as production; the daily run deploys nothing", () => {
+  const yml = fs.readFileSync(path.join(ROOT, ".github", "workflows", "deploy.yml"), "utf8");
+  const steps = yml.split(/^ {6}- /m).slice(1);
+  const deploys = steps.filter((x) => /wrangler\S* pages deploy/.test(x));
+  assert.strictEqual(deploys.length, 1);
+  assert.match(deploys[0], /--branch "\$GITHUB_REF_NAME"/);
+  assert.match(deploys[0], /^ *if: github\.event_name != 'schedule' && /m);
+  const live = steps.filter((x) => x.includes("node tests/live.check.js"));
+  assert.strictEqual(live.length, 1);
+  assert.match(live[0], /^ *if: github\.ref == 'refs\/heads\/main'$/m);
+  assert.match(live[0], /^ *exit 1$/m);
+});
+
+test("CI runs every tests/*.test.js before it deploys", () => {
+  const yml = fs.readFileSync(path.join(ROOT, ".github", "workflows", "deploy.yml"), "utf8");
+  const deploy = yml.search(/^\s*run: .*wrangler\S* pages deploy site/m);
+  assert.ok(deploy > 0, "no deploy step");
+  const gate = yml.slice(0, deploy).split("\n").map((l) => l.trim());
+  for (const f of fs.readdirSync(__dirname).filter((n) => n.endsWith(".test.js"))) assert.ok(gate.includes("node tests/" + f), f + " is not in the deploy gate");
 });
 
 console.log("\n" + (failed ? failed + " FAILED" : "all coverage tests ok") + (known ? " · " + known + " known bug(s)" : ""));
