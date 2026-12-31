@@ -18,3 +18,5 @@ footer .links{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
 .back-top:hover{border-color:var(--accent-soft)}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media (max-width:640px){ header.utility{min-height:56px} .brand .hall{display:none} footer{flex-direction:column;align-items:flex-start} }
+.actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+@media (max-width:400px){header.utility{flex-wrap:wrap;gap:8px 18px;padding-block:10px}}
