@@ -31,6 +31,10 @@ jobs:
           node tests/seams.test.js
           node tests/engine.test.js
           node tests/coverage.test.js
+      - name: Dawn Offline (sw.js lists every file the site opens with when there is no network)
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/dawn-publish.mjs" https://raw.githubusercontent.com/hectorchanht/dawn-studio/main/lib/dawn-publish/v1/dawn-publish.mjs
+          node "$RUNNER_TEMP/dawn-publish.mjs" offline site --check
       - name: Deploy to Cloudflare Pages
         if: github.event_name != 'schedule' && env.CLOUDFLARE_API_TOKEN != ''
         run: npx --yes wrangler@4 pages deploy site --project-name "$PAGES_PROJECT" --branch "$GITHUB_REF_NAME" --commit-hash "$GITHUB_SHA" --commit-message "$(git log -1 --format=%s)" --commit-dirty=true

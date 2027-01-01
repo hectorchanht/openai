@@ -134,6 +134,16 @@ test("no third-party scripts (zero trackers)", () => {
   for (const f of Object.values(PAGES)) assert.ok(!/<script[^>]+src="https?:/i.test(read(f)), f);
 });
 
+/* --- seam: Dawn Offline --- the site opens without a network; deploy.yml holds the list to the files with the shared tool */
+test("sw.js saves every page, script and style, and every page registers it", () => {
+  const sw = read("sw.js"), list = JSON.parse(sw.match(/DAWN_OFFLINE = (\[[\s\S]*?\]);/)[1]);
+  assert.ok(sw.includes("importScripts('https://dawnstudio.app/lib/dawn-offline/v1/dawn-offline-sw.js')"));
+  const files = fs.readdirSync(SITE, { recursive: true }).map((f) => "/" + String(f).split(path.sep).join("/")).filter((f) => /\.(html|js|css)$/.test(f) && f !== "/sw.js");
+  for (const f of files) assert.ok(list.includes(f.replace(/index\.html$/, "")), f + " is not saved: node dawn-publish.mjs offline site");
+  for (const f of Object.values(PAGES)) assert.ok(read(f).includes('<script src="/dawn-offline.js" defer></script>'), f);
+  assert.ok(read("dawn-offline.js").includes("serviceWorker.register('/sw.js'"));
+});
+
 /* --- seam: app icons (design-lint T3 conv-411) — black surround, centred art, own maskable files --- */
 test("manifest: regular + maskable icons, each file on disk, maskable not the same file", () => {
   const m = JSON.parse(read("site.webmanifest"));
